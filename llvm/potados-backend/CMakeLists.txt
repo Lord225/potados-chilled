@@ -37,6 +37,7 @@ add_public_tablegen_target(PotadosCommonTableGen)
 add_llvm_library(Potados MODULE BUILDTREE_ONLY
   src/Potados.cpp
   src/PotadosAsmPrinter.cpp
+  src/PotadosFastMath.cpp
   src/PotadosFrameLowering.cpp
   src/PotadosISelDAGToDAG.cpp
   src/PotadosISelLowering.cpp

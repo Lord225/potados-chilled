@@ -83,7 +83,7 @@ llvm-quicksort-schematic: llvm-build-backend
     just schematic llvm/examples/build/quicksort-mc/quicksort.asm llvm/examples/build/quicksort-mc/quicksort.schem
 
 # Compile a maintained C example.
-llvm-example name="sample" opt="-O2":
+llvm-example name="sample" opt="-Oz":
     #!/usr/bin/env bash
     set -eu
     shopt -s nullglob

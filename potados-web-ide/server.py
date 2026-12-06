@@ -132,7 +132,7 @@ def unique_object(items):
 def validate(request):
     if not isinstance(request, dict):
         raise ValueError("Expected a build request object.")
-    fields = {"files", "entry", "mode", "optimization", "runtime", "revision"}
+    fields = {"files", "entry", "mode", "optimization", "runtime", "fast_math", "revision"}
     if request.keys() - fields:
         raise ValueError("Unknown build request field.")
     revision = request.get("revision")
@@ -146,6 +146,9 @@ def validate(request):
     runtime = request.get("runtime", False)
     if not isinstance(runtime, bool):
         raise ValueError("Runtime must be a boolean.")
+    fast_math = request.get("fast_math", False)
+    if not isinstance(fast_math, bool):
+        raise ValueError("Fast math must be a boolean.")
     if mode not in ("asm", "schematic"):
         raise ValueError("Choose a supported output mode.")
     if not isinstance(files, dict) or not 1 <= len(files) <= 64:
@@ -156,7 +159,7 @@ def validate(request):
         or not entry.endswith((".c", ".asm"))
     ):
         raise ValueError("Select a C or assembly source file from the project.")
-    optimization = request.get("optimization", "Oz" if entry.endswith(".asm") else None)
+    optimization = request.get("optimization", "Oz")
     if optimization not in ("O0", "O1", "O2", "O3", "Os", "Oz"):
         raise ValueError("Choose a supported optimization level.")
     for name, source in files.items():
@@ -173,7 +176,7 @@ def validate(request):
         source.encode("utf-8")
         if any("/".join(parts[:index]) in files for index in range(1, len(parts))):
             raise ValueError(f"File and directory paths overlap: {name}")
-    return files, entry, optimization, mode, runtime
+    return files, entry, optimization, mode, runtime, fast_math
 
 
 def format_diagnostics(output: str, source: Path, files: dict[str, str]) -> str:
@@ -200,7 +203,7 @@ def format_diagnostics(output: str, source: Path, files: dict[str, str]) -> str:
 
 
 def build(request, validated):
-    files, entry, optimization, mode, runtime = validated
+    files, entry, optimization, mode, runtime, fast_math = validated
     result = {
         "revision": request.get("revision"),
         "artifacts": {},
@@ -223,6 +226,7 @@ def build(request, validated):
             optimization,
             mode,
             "1" if runtime else "0",
+            "1" if fast_math else "0",
         ]
         overrides = (
             "LLVM_BUILD",

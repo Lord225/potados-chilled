@@ -15,7 +15,7 @@ from .sandbox import isolate
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def prepare_compiler(source, assembly, optimization, runtime):
+def prepare_compiler(source, assembly, optimization, runtime, fast_math):
     from llvm.compiler import driver
 
     backend = ROOT / "llvm/build/potados-backend"
@@ -73,11 +73,13 @@ def prepare_compiler(source, assembly, optimization, runtime):
     ]
     if runtime == "0":
         command.append("--no-runtime")
+    if fast_math == "1":
+        command.append("--fast-math")
     return partial(driver.main, command), readable, executables
 
 
 def main():
-    directory, entry, optimization, mode, runtime = sys.argv[1:]
+    directory, entry, optimization, mode, runtime, fast_math = sys.argv[1:]
     work = Path(directory)
     source = work / "source" / entry
     assembly_only = source.suffix == ".asm"
@@ -98,7 +100,7 @@ def main():
     compile_c = None
     if not assembly_only:
         compile_c, compiler_files, executables = prepare_compiler(
-            source, assembly, optimization, runtime
+            source, assembly, optimization, runtime, fast_math
         )
         readable.extend(compiler_files)
     isolate(

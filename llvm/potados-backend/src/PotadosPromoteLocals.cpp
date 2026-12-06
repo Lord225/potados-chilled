@@ -12,6 +12,8 @@
 
 using namespace llvm;
 
+void registerPotadosFastMathPasses(PassBuilder &PB);
+
 namespace {
 bool calls(const CallInst *Call, StringRef Name) {
   return Call && Call->getCalledFunction() &&
@@ -120,6 +122,7 @@ struct PromoteLocals : PassInfoMixin<PromoteLocals> {
 extern "C" LLVM_EXTERNAL_VISIBILITY PassPluginLibraryInfo llvmGetPassPluginInfo() {
   return {LLVM_PLUGIN_API_VERSION, "Potados", LLVM_VERSION_STRING,
           [](PassBuilder &PB) {
+            registerPotadosFastMathPasses(PB);
             PB.registerPipelineStartEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel Level) {
                   if (Level != OptimizationLevel::O0)

@@ -38,7 +38,15 @@ def compile_program() -> Callable[..., Path]:
             pytest.fail(message)
         pytest.skip(message)
 
-    def compile_source(source: str, directory: Path, *, opt: str = "O2", runtime: bool = False, name: str = "program") -> Path:
+    def compile_source(
+        source: str,
+        directory: Path,
+        *,
+        opt: str = "O2",
+        runtime: bool = False,
+        fast_math: bool = False,
+        name: str = "program",
+    ) -> Path:
         directory.mkdir(parents=True, exist_ok=True)
         input_path = directory / f"{name}.c"
         output_path = directory / f"{name}.asm"
@@ -46,6 +54,8 @@ def compile_program() -> Callable[..., Path]:
         command = [sys.executable, "-m", "llvm.compiler.driver", str(input_path), "-o", str(output_path), "-" + opt]
         if not runtime:
             command.append("--no-runtime")
+        if fast_math:
+            command.append("--fast-math")
         result = subprocess.run(command, cwd=PROJECT_ROOT, text=True, capture_output=True, timeout=180)
         assert result.returncode == 0, (
             f"Compilation failed for {name} at -{opt}\n"

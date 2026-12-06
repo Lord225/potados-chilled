@@ -253,6 +253,28 @@ def test_binary16_arithmetic_and_conversions(compile_program, tmp_path):
     assert {"ITOF", "FSUB", "FDIV", "FTOI", "FTOU"} <= opcodes
 
 
+@pytest.mark.parametrize("fast_math", [False, True])
+def test_binary16_fast_math_uses_a_reciprocal(compile_program, tmp_path, fast_math):
+    source = (Path(__file__).resolve().parents[1] / "examples/src/language/average.c").read_text()
+    output = compile_program(source, tmp_path, opt="Oz", fast_math=fast_math)
+    opcodes = {entry.source.split()[0].upper() for entry in assemble_file(output).listing}
+    assert "FADD" in opcodes
+    assert opcodes.intersection({"FDIV", "FMUL"}) == ({"FMUL"} if fast_math else {"FDIV"})
+
+
+def test_full_word_multiplication_by_three_uses_shift_and_add(compile_program, tmp_path):
+    output = compile_program("""
+        volatile unsigned input = 0xfff1;
+        int main(void) { return input * 3u; }
+    """, tmp_path, opt="Oz")
+    program = assemble_file(output)
+    opcodes = {entry.source.split()[0].upper() for entry in program.listing}
+    assert "LSH" in opcodes and "ADD" in opcodes and "MUL" not in opcodes
+    with CPU(program) as cpu:
+        cpu.run(max_cycles=1000)
+        assert cpu.halted and cpu.registers[2] == ((0xfff1 * 3) & 0xffff)
+
+
 @pytest.mark.parametrize("opt", ["O2", "O3"])
 def test_constant_bubble_sort_eliminates_stack_accesses(
     compile_program: Callable[..., Path], tmp_path: Path, opt: str

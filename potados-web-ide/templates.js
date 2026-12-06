@@ -1,6 +1,7 @@
 import bubbleSort from '../asm/examples/bubble_sort.asm?raw';
 import collatz from '../asm/examples/collatz.asm?raw';
 import collatzC from '../llvm/examples/src/language/collatz.c?raw';
+import average from '../llvm/examples/src/language/average.c?raw';
 import bubbleSortC from '../llvm/examples/src/sorting/bubble_sort.c?raw';
 import hybridSort from '../llvm/examples/src/sorting/hybrid_sort.c?raw';
 
@@ -29,6 +30,11 @@ export const templates = {
     label: 'Collatz Sequence (assembly)',
     entry: 'collatz.asm',
     source: collatz,
+  },
+  average: {
+    label: 'Average (FPU)',
+    entry: 'average.c',
+    source: average,
   },
   empty: {
     label: 'Empty Main (C)',

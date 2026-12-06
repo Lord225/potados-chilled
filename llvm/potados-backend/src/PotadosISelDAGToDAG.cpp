@@ -163,14 +163,37 @@ public:
       CurDAG->setNodeMemRefs(cast<MachineSDNode>(Selected), {MMO});
       return;
     }
-    case ISD::MUL:
+    case ISD::MUL: {
       if (CurDAG->computeKnownBits(N->getOperand(0)).getMaxValue().ule(255) &&
           CurDAG->computeKnownBits(N->getOperand(1)).getMaxValue().ule(255)) {
         CurDAG->SelectNodeTo(N, Potados::MUL8, MVT::i16, N->getOperand(0),
                              N->getOperand(1));
         return;
       }
-      break;
+      SDValue Value = N->getOperand(0);
+      auto *Factor = dyn_cast<ConstantSDNode>(N->getOperand(1));
+      if (!Factor) {
+        Factor = dyn_cast<ConstantSDNode>(Value);
+        Value = N->getOperand(1);
+      }
+      if (!Factor || Factor->getAPIntValue().popcount() != 2)
+        break;
+
+      // Two set bits need at most two shifts and one add. Keep the native
+      // 8-by-8 multiply above when both inputs already fit in one byte.
+      const APInt &Bits = Factor->getAPIntValue();
+      auto Shift = [&](unsigned Amount) {
+        if (!Amount)
+          return Value;
+        return SDValue(CurDAG->getMachineNode(
+                           Potados::SHLi, DL, MVT::i16, Value,
+                           CurDAG->getTargetConstant(Amount, DL, MVT::i16)),
+                       0);
+      };
+      CurDAG->SelectNodeTo(N, Potados::ADD, MVT::i16,
+                          Shift(Bits.countr_zero()), Shift(Bits.logBase2()));
+      return;
+    }
     case ISD::FrameIndex: {
       SDValue FI = CurDAG->getTargetFrameIndex(
           cast<FrameIndexSDNode>(N)->getIndex(), MVT::i16);

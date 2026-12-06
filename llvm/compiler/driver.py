@@ -22,6 +22,7 @@ from .frontend import DATA_LAYOUT, compile_c
 COMPILER = Path(__file__).resolve().parent
 ROOT = COMPILER.parent
 CompileFormat = Literal["asm", "hex", "annotated-hex", "binary"]
+DEFAULT_OPTIMIZATION = "Oz"
 
 
 def tool(name: str, build: Path, override: str | None = None) -> str:
@@ -154,7 +155,8 @@ def compile_source(
     source: Path,
     output: Path,
     *,
-    optimization: str = "O2",
+    optimization: str = DEFAULT_OPTIMIZATION,
+    fast_math: bool = False,
     llvm_build: Path | None = None,
     module: Path | None = None,
     clang: str | None = None,
@@ -270,6 +272,8 @@ def compile_source(
         pipeline = (
             "forceattrs,default<O2>" if size_flags else f"default<{optimization}>"
         )
+        if fast_math:
+            pipeline = f"function(potados-expose-fpu),{pipeline},potados-lower-fpu"
         run(
             [
                 opt,
@@ -329,7 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         optimization.add_argument(
             "-" + level, dest="optimization", action="store_const", const=level
         )
-    parser.set_defaults(optimization="O2")
+    parser.set_defaults(optimization=DEFAULT_OPTIMIZATION)
+    parser.add_argument(
+        "--fast-math",
+        action="store_true",
+        help="allow relaxed binary16 arithmetic optimizations",
+    )
     parser.add_argument("--format", choices=["asm", "hex", "annotated-hex", "binary"])
     parser.add_argument("--llvm-build", type=Path)
     parser.add_argument("--module", type=Path)
@@ -350,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
             args.source,
             args.output,
             optimization=args.optimization,
+            fast_math=args.fast_math,
             llvm_build=args.llvm_build,
             module=args.module,
             clang=args.clang,

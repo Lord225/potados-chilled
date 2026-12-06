@@ -20,6 +20,9 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .brand { display: flex; align-items: center; gap: 8px; margin-right: 10px; font-size: 15px; }
 .brand span { color: var(--accent); font-size: 20px; }
 .grow { flex: 1; }
+.build-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.build-controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.build-controls input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
 .primary { background: var(--accent); border-color: var(--accent); color: #1d2021; font-weight: 700; }
 .primary:hover:not(:disabled) { background: #f2e5bc; }
 kbd { font: 10px ui-monospace, monospace; margin-left: 6px; opacity: .75; }
@@ -41,8 +44,6 @@ kbd { font: 10px ui-monospace, monospace; margin-left: 6px; opacity: .75; }
   box-shadow: 0 6px 16px #0006;
 }
 .toolbar-menu-panel > button { border: 0; background: transparent; text-align: left; }
-.toolbar-menu-panel label { display: grid; gap: 5px; padding: 6px 10px; }
-#projects { width: 170px; }
 main { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(150px, 225px) minmax(0, 1fr); }
 aside { position: relative; isolation: isolate; padding: 8px; overflow: auto; background: var(--panel); border-right: 1px solid var(--border); }
 aside::before {
@@ -155,6 +156,9 @@ dialog::backdrop { background: #1d2021cc; }
 dialog h2 { font-size: 17px; margin: 0 0 16px; }
 dialog label { display: grid; gap: 5px; margin: 12px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+#project-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+#project-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+#project-list button[aria-current="true"] { border-color: var(--accent); }
 @media (max-width: 630px) {
   main { grid-template-columns: 134px minmax(0, 1fr); }
   .toolbar { padding: 8px; }
@@ -163,5 +167,3 @@ dialog label { display: grid; gap: 5px; margin: 12px 0; }
 @media (max-width: 380px) {
   .brand { flex-basis: 100%; }
 }
-
-dialog label.checkbox { display: flex; align-items: center; gap: 8px; }

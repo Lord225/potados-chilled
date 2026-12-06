@@ -10,10 +10,10 @@ build-backend:
 build:
     just -f ../justfile llvm-build
 
-compile source output opt="-O2":
+compile source output opt="-Oz":
     source=$(realpath -- {{quote(source)}}); output=$(realpath -m -- {{quote(output)}}); cd .. && uv run python -m llvm.compiler.driver "$source" -o "$output" {{quote(opt)}}
 
-example program="sample" opt="-O2":
+example program="sample" opt="-Oz":
     just -f ../justfile llvm-example {{quote(program)}} {{quote(opt)}}
 
 emulator program cycles="1000000":

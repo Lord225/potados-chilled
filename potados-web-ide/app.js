@@ -78,6 +78,7 @@ monaco.editor.defineTheme('gruvbox-dark-hard', {
 });
 
 const el = (id) => document.getElementById(id);
+const defaultOptimization = 'Oz';
 const editorOptions = {
   automaticLayout: true,
   fontFamily: 'ui-monospace, Consolas, monospace',
@@ -112,7 +113,7 @@ function newProject(name, template) {
   const { entry, source } = templates[template];
   return {
     id: crypto.randomUUID(), name, files: { [entry]: source },
-    entry, optimization: 'O3', mode: 'schematic', runtime: false, revision: 0,
+    entry, optimization: defaultOptimization, mode: 'schematic', runtime: false, fastMath: false, revision: 0,
     open: [entry], active: entry, sideOpen: [], side: null, result: null,
   };
 }
@@ -614,8 +615,10 @@ function setupToolbarMenus() {
 
 function render() {
   const project = activeProject();
-  el('projects').replaceChildren(...workspace.projects.map(({ id, name }) => new Option(name, id)));
-  el('projects').value = project.id;
+  el('optimization').value = project.optimization ?? defaultOptimization;
+  el('mode').value = project.mode;
+  el('runtime').checked = project.runtime ?? false;
+  el('fast-math').checked = project.fastMath ?? false;
   renderTree(project);
 
   for (const group of [primaryGroup, sideGroup]) {
@@ -701,14 +704,24 @@ function manageProjects() {
   dialog.showModal();
 }
 
-function settings() {
-  if (!workspace || el('settings-dialog').open) return;
-  const project = activeProject();
-  el('optimization').value = project.optimization;
-  el('mode').value = project.mode;
-  el('runtime').checked = project.runtime ?? false;
-  el('settings-dialog').returnValue = '';
-  el('settings-dialog').showModal();
+function openProjectPicker() {
+  const dialog = el('open-project-dialog');
+  const list = el('project-list');
+  list.replaceChildren(...workspace.projects.map((project) => {
+    const row = document.createElement('li');
+    const choice = button(project.name, () => {
+      dialog.close();
+      if (workspace.active === project.id) return;
+      workspace.active = project.id;
+      editor = primaryEditor;
+      showProject(project);
+    });
+    if (workspace.active === project.id) choice.setAttribute('aria-current', 'true');
+    row.append(choice);
+    return row;
+  }));
+  dialog.showModal();
+  list.querySelector('[aria-current="true"]')?.focus();
 }
 
 async function buildProject(pane = editor) {
@@ -717,7 +730,7 @@ async function buildProject(pane = editor) {
   if (building.has(project.id)) return;
   const entry = buildEntry(project, pane);
   if (!entry) return;
-  const { revision, optimization, mode, runtime } = project;
+  const { revision, optimization, mode, runtime, fastMath } = project;
   const files = entry.endsWith('.asm') ? { [entry]: project.files[entry] } : project.files;
   project.entry = entry;
   building.set(project.id, entry);
@@ -728,7 +741,7 @@ async function buildProject(pane = editor) {
     const response = await fetch('./api/build', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files, revision, entry, optimization, mode, runtime }),
+      body: JSON.stringify({ files, revision, entry, optimization, mode, runtime, fast_math: fastMath }),
       signal: AbortSignal.timeout(35_000),
     });
     if (!response.ok) {
@@ -843,7 +856,11 @@ for (const pane of [primaryEditor, sideEditor]) {
     precondition: 'editorLangId == potados-asm && !editorReadonly',
     run: () => buildProject(pane),
   });
-  pane.addAction({ id: 'potados.settings', label: 'Potados: Build Settings', run: settings });
+  pane.addAction({
+    id: 'potados.settings',
+    label: 'Potados: Focus Build Settings',
+    run: () => el('optimization').focus(),
+  });
 }
 
 async function initialize() {
@@ -867,14 +884,7 @@ async function initialize() {
     status('Toolchain files unavailable.');
   }
 
-  el('projects').onchange = (event) => {
-    const menu = event.target.closest('details');
-    menu.open = false;
-    menu.querySelector('summary').focus();
-    workspace.active = event.target.value;
-    editor = primaryEditor;
-    showProject(activeProject());
-  };
+  el('open-project').onclick = openProjectPicker;
   el('manage-projects').onclick = manageProjects;
   el('template').replaceChildren(...Object.entries(templates).map(([id, { label }]) => new Option(label, id)));
   el('new-project').onclick = () => {
@@ -891,17 +901,15 @@ async function initialize() {
     showProject(project);
   };
   el('new-file').onclick = () => openFileInput(null);
-  el('settings').onclick = settings;
-  el('settings-dialog').onclose = () => {
-    if (el('settings-dialog').returnValue !== 'save') return;
+  const updateBuildSettings = () => {
     const project = activeProject();
-    if (project.optimization === el('optimization').value && project.mode === el('mode').value &&
-        Boolean(project.runtime) === el('runtime').checked) return;
     project.optimization = el('optimization').value;
     project.mode = el('mode').value;
     project.runtime = el('runtime').checked;
+    project.fastMath = el('fast-math').checked;
     invalidate(project);
   };
+  for (const id of ['optimization', 'mode', 'runtime', 'fast-math']) el(id).onchange = updateBuildSettings;
   el('build').onclick = () => buildProject();
   setupToolbarMenus();
   workspace.projects.forEach(restoreGroupTabs);

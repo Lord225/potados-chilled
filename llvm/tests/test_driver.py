@@ -95,12 +95,14 @@ def test_frontend_contract_and_runtime_linking(fake_tools: dict[str, Any]) -> No
     assert len(frontend) == 2
     assert frontend[0][0] == fake_tools["source"]
     assert frontend[1][0] == driver.COMPILER / "runtime/potados-runtime.c"
-    assert all(call[3] == "O2" for call in frontend)
+    assert all(call[3] == "Oz" for call in frontend)
     assert all(name != "clang" for name, _ in invocations)
     assert any(name == "llvm-link" for name, _ in invocations)
     assert "potados_mmio_write:" in output.read_text()
     assert output.with_suffix(".frontend.ll").is_file()
     assert output.with_suffix(".optimized.ll").is_file()
+    opt = next(args for name, args in invocations if name == "opt")
+    assert "-force-attribute=minsize" in opt
     llc = next(args for name, args in invocations if name == "llc")
     assert "-verify-machineinstrs" in llc
     assert "-march=potados_chilled" in llc

@@ -12,7 +12,7 @@
       <details class="toolbar-menu">
         <summary>Project</summary>
         <div class="toolbar-menu-panel">
-          <label>Open project <select id="projects"></select></label>
+          <button id="open-project">Open project</button>
           <button id="new-project">New project</button>
           <button id="manage-projects">Manage projects</button>
         </div>
@@ -27,8 +27,13 @@
       </details>
     </nav>
     <div class="grow"></div>
-    <button id="settings">Build settings</button>
-    <button id="build" class="primary"><span id="build-label">Build</span> <kbd>Ctrl+Enter</kbd></button>
+    <div class="build-controls" role="group" aria-label="Build settings">
+      <label>Optimization <select id="optimization"><option>O0</option><option>O1</option><option>O2</option><option>O3</option><option>Os</option><option selected>Oz</option></select></label>
+      <label>ROM schematic <select id="mode"><option value="schematic">Include</option><option value="asm">Skip</option></select></label>
+      <label><input id="runtime" type="checkbox"> Link standard runtime</label>
+      <label><input id="fast-math" type="checkbox"> Fast math</label>
+      <button id="build" class="primary"><span id="build-label">Build</span> <kbd>Ctrl+Enter</kbd></button>
+    </div>
   </header>
   <main>
     <aside aria-label="Explorer">
@@ -84,13 +89,11 @@
       </div>
     </form>
   </dialog>
-  <dialog id="settings-dialog">
-    <form method="dialog">
-      <h2>Build settings</h2>
-      <label>Optimization <select id="optimization"><option>O0</option><option>O1</option><option>O2</option><option>O3</option><option>Os</option><option>Oz</option></select></label>
-      <label>ROM schematic <select id="mode"><option value="schematic">Include schematic</option><option value="asm">Skip schematic</option></select></label>
-      <label class="checkbox"><input id="runtime" type="checkbox"> Link standard runtime</label>
-      <div class="dialog-actions"><button value="cancel">Cancel</button><button class="primary" value="save">Save</button></div>
+  <dialog id="open-project-dialog" aria-labelledby="open-project-title">
+    <h2 id="open-project-title">Open project</h2>
+    <ul id="project-list"></ul>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel">Cancel</button>
     </form>
   </dialog>
   <script type="module" src="/app.js"></script>

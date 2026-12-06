@@ -6,7 +6,7 @@ COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/style.css .
 COPY potados-web-ide/assets/ ./assets/
 COPY potados-web-ide/public/ ./public/
 COPY asm/examples/bubble_sort.asm asm/examples/collatz.asm /app/asm/examples/
-COPY llvm/examples/src/language/collatz.c /app/llvm/examples/src/language/
+COPY llvm/examples/src/language/collatz.c llvm/examples/src/language/average.c /app/llvm/examples/src/language/
 COPY llvm/examples/src/sorting/bubble_sort.c llvm/examples/src/sorting/hybrid_sort.c /app/llvm/examples/src/sorting/
 RUN npm run build
 
