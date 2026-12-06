@@ -1,6 +1,8 @@
-#define SORT_COUNT 64
-#define INSERTION_CUTOFF 16
+#include "hybrid_sort.h"
 
+#define SORT_COUNT 64
+
+// Fixed xorshift16 input, with the expected descending result below.
 static int values[SORT_COUNT] = {
       9865,  23096,  23835,   9203, -15330, -20357,  12477,  25610,
      23354, -24743,  -3136,  -9527, -22506,  -7097,  25508,  19964,
@@ -23,88 +25,18 @@ static const int expected[SORT_COUNT] = {
     -25339, -26132, -26444, -26638, -27254, -27981, -28061, -31296,
 };
 
-static void insertion_sort(int *array, int count) {
-    int *end = array + count;
-    for (int *next = array + 1; next < end; ++next) {
-        int key = *next;
-        int *hole = next;
-        while (hole > array && hole[-1] < key) {
-            *hole = hole[-1];
-            --hole;
-        }
-        *hole = key;
-    }
-}
-
-static void merge(int *array, int middle, int count, int *scratch) {
-    for (int i = 0; i < middle; ++i)
-        scratch[i] = array[i];
-
-    int *left = scratch;
-    int *left_end = scratch + middle;
-    int *right = array + middle;
-    int *right_end = array + count;
-    int *out = array;
-
-    while (left != left_end && right != right_end) {
-        if (*left >= *right)
-            *out++ = *left++;
-        else
-            *out++ = *right++;
-    }
-
-    while (left != left_end)
-        *out++ = *left++;
-}
-
-static void hybrid_sort(int *array, int count, int cutoff, int *scratch) {
-    if (count <= cutoff) {
-        insertion_sort(array, count);
-        return;
-    }
-
-    int middle = count / 2;
-    hybrid_sort(array, middle, cutoff, scratch);
-    hybrid_sort(array + middle, count - middle, cutoff, scratch);
-    if (array[middle - 1] < array[middle])
-        merge(array, middle, count, scratch);
-}
-
-static int is_ascending(const int *array, int count) {
-    int previous = array[0];
-    for (int i = 1; i < count; ++i) {
-        int current = array[i];
-        if (previous > current)
-            return 0;
-        previous = current;
-    }
-    return 1;
-}
-
-static void sort_descending(int *values, int count, int cutoff, int *scratch) {
-    if (count < 2)
-        return;
-    if (is_ascending(values, count)) {
-        for (int *left = values, *right = values + count - 1; left < right; ++left, --right) {
-            int tmp = *left;
-            *left = *right;
-            *right = tmp;
-        }
-        return;
-    }
-
-    hybrid_sort(values, count, cutoff, scratch);
-}
-
 __attribute__((noinline)) void sort_values(void) {
+    const int insertion_cutoff = 16;
     int scratch[SORT_COUNT / 2];
-    sort_descending(values, SORT_COUNT, INSERTION_CUTOFF, scratch);
+    sort_descending(values, SORT_COUNT, insertion_cutoff, scratch);
 }
 
 __attribute__((noinline)) int check_sorted(void) {
-    for (int i = 0; i < SORT_COUNT; ++i)
-        if (values[i] != expected[i])
+    for (int i = 0; i < SORT_COUNT; ++i) {
+        if (values[i] != expected[i]) {
             return 1;
+        }
+    }
     return 0;
 }
 

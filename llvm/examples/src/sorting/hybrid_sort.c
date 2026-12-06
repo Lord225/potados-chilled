@@ -1,65 +1,70 @@
 #include <stdint.h>
 
-enum { COUNT = 16, INSERTION_CUTOFF = 5 };
+static void insertion_sort(int16_t *values, int count) {
+    for (int i = 1; i < count; ++i) {
+        int16_t key = values[i];
+        int hole = i;
 
-// Sort a small range by inserting each value into the sorted prefix.
-static void insertion_sort(int16_t *values, int first, int last) {
-    for (int i = first + 1; i <= last; ++i) {
-        int16_t value = values[i];
-        int j = i;
-        while (j > first && values[j - 1] > value) {
-            values[j] = values[j - 1];
-            --j;
+        while (hole > 0 && values[hole - 1] > key) {
+            values[hole] = values[hole - 1];
+            --hole;
         }
-        values[j] = value;
+        values[hole] = key;
     }
 }
 
-static int partition(int16_t *values, int first, int last) {
+// Move values smaller than the pivot to the left, then place the pivot.
+static int partition(int16_t *values, int count) {
+    int last = count - 1;
     int16_t pivot = values[last];
-    int middle = first;
-    for (int i = first; i < last; ++i) {
+    int split = 0;
+
+    for (int i = 0; i < last; ++i) {
         if (values[i] < pivot) {
-            int16_t saved = values[middle];
-            values[middle] = values[i];
-            values[i] = saved;
-            ++middle;
+            int16_t displaced = values[split];
+            values[split] = values[i];
+            values[i] = displaced;
+            ++split;
         }
     }
-    values[last] = values[middle];
-    values[middle] = pivot;
-    return middle;
+    values[last] = values[split];
+    values[split] = pivot;
+    return split;
 }
 
-static void hybrid_sort(int16_t *values, int first, int last) {
-    if (last - first + 1 <= INSERTION_CUTOFF) {
-        insertion_sort(values, first, last);
+// Quicksort for larger ranges, insertion sort for small ones.
+static void hybrid_sort(int16_t *values, int count) {
+    const int insertion_cutoff = 5;
+    if (count <= insertion_cutoff) {
+        insertion_sort(values, count);
         return;
     }
-    int middle = partition(values, first, last);
-    hybrid_sort(values, first, middle - 1);
-    hybrid_sort(values, middle + 1, last);
+
+    int pivot_index = partition(values, count);
+    int right_start = pivot_index + 1;
+    hybrid_sort(values, pivot_index);
+    hybrid_sort(values + right_start, count - right_start);
 }
 
-// Return zero on success or the position of the first wrong element (1–16).
-static int check_result(const int16_t *values) {
-    const int16_t expected[COUNT] = {
+int main(void) {
+    int16_t values[] = {
+        7, -4,  3, 16, 0, 12, -9, 3,
+        2, 11, -1,  6, 5, -4,  8, 1,
+    };
+    const int16_t expected[] = {
         -9, -4, -4, -1, 0, 1, 2, 3,
          3,  5,  6,  7, 8, 11, 12, 16,
     };
-    for (int i = 0; i < COUNT; ++i) {
+    const int count = sizeof(values) / sizeof(values[0]);
+    _Static_assert(sizeof(values) == sizeof(expected), "expected result must match input length");
+
+    hybrid_sort(values, count);
+
+    // Return the 1-based position of the first mismatch, or zero on success.
+    for (int i = 0; i < count; ++i) {
         if (values[i] != expected[i]) {
             return i + 1;
         }
     }
     return 0;
-}
-
-int main(void) {
-    int16_t values[COUNT] = {
-        7, -4,  3, 16, 0, 12, -9, 3,
-        2, 11, -1,  6, 5, -4,  8, 1,
-    };
-    hybrid_sort(values, 0, COUNT - 1);
-    return check_result(values);
 }

@@ -1,9 +1,7 @@
-// int values[16] = {12, 4, 15, 1, 9, 0, 7, 14, 3, 11, 6, 2, 13, 8, 5, 10};
+int values[] = {1, 2, 3, 4};
+const int sorted[] = {4, 3, 2, 1};
 
-int values[4] = {1, 2, 3, 4};
-
-const int sorted[4] = {4, 3, 2, 1};
-
+// Partition around the final value, putting the larger values first.
 static int partition(int *array, int low, int high) {
     int pivot = array[high];
     int next = low;
@@ -30,10 +28,12 @@ static void quicksort(int *array, int low, int high) {
 }
 
 int main(void) {
-    quicksort(values, 0, 3);
-    for (int i = 0; i < 4; ++i) {
-        if (values[i] != sorted[i])
+    const int count = sizeof(values) / sizeof(values[0]);
+    quicksort(values, 0, count - 1);
+    for (int i = 0; i < count; ++i) {
+        if (values[i] != sorted[i]) {
             return 1;
+        }
     }
     return 0;
 }

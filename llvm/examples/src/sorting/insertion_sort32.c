@@ -4,14 +4,15 @@ int values[SORT_COUNT];
 volatile unsigned seed = 0xC0DE;
 
 __attribute__((noinline)) void sort_values(int *first, int *end) {
-    /* Bubble the largest word to the front to bound the insertion loop. */
-    for (int *p = end - 1; p != first; --p) {
-        if (*p > p[-1]) {
-            int tmp = *p;
-            *p = p[-1];
-            p[-1] = tmp;
+    // Move the largest word to the front so insertion stops there.
+    for (int *current = end - 1; current != first; --current) {
+        if (*current > current[-1]) {
+            int saved = *current;
+            *current = current[-1];
+            current[-1] = saved;
         }
     }
+
     for (int *next = first + 2; next != end; ++next) {
         int key = *next;
         int *hole = next;

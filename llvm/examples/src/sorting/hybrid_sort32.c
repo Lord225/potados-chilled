@@ -1,6 +1,7 @@
 #include "hybrid_sort.h"
 #include "sort32.h"
 
+// Allow the tests to select a different cutoff or random input.
 #ifndef INSERTION_CUTOFF
 #define INSERTION_CUTOFF 16
 #endif
@@ -19,11 +20,14 @@ __attribute__((noinline)) void sort_values(void) {
 }
 
 int main(void) {
-    if (RANDOM_INPUT)
+    if (RANDOM_INPUT) {
         fill_random(values, seed);
-    else
-        for (int i = 0; i < SORT_COUNT; ++i)
+    } else {
+        for (int i = 0; i < SORT_COUNT; ++i) {
             values[i] = i + 1;
+        }
+    }
+
     sort_values();
     return 0;
 }

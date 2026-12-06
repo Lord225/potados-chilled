@@ -24,6 +24,7 @@
 !asm/pyproject.toml
 !asm/src/
 !asm/src/**
+asm/build/
 !llvm/
 !llvm/build_toolchain.py
 !llvm/examples/

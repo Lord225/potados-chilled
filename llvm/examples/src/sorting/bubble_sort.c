@@ -2,7 +2,7 @@
 
 int main(void) {
     int16_t values[] = {7, 3, 5, 1, 9, 2};
-    int count = sizeof(values) / sizeof(values[0]);
+    const int count = sizeof(values) / sizeof(values[0]);
 
     // Each pass moves the largest unsorted value to the end of the range.
     for (int end = count - 1; end > 0; --end) {

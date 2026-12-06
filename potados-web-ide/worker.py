@@ -101,7 +101,12 @@ def main():
             source, assembly, optimization, runtime
         )
         readable.extend(compiler_files)
-    isolate(work, readable, executables)
+    isolate(
+        work,
+        readable,
+        executables,
+        filesystem_sandboxed=os.environ.get("POTADOS_SANDBOX") == "bwrap",
+    )
     (work / "sandbox-ready").touch()
 
     if compile_c is not None and (status := compile_c()):

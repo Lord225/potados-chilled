@@ -13,6 +13,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges
+      - seccomp:./potados-web-ide/docker-seccomp.json
     mem_limit: 1536m
     cpus: 2
     pids_limit: 64
@@ -20,7 +21,10 @@ services:
       REQUIRE_AUTH: ${REQUIRE_AUTH:-true}
       POTADOS_REDSTONEFUN_LOGIN_URL: ${POTADOS_REDSTONEFUN_LOGIN_URL:-https://redstonefun.pl/login}
     ports:
-      - "127.0.0.1:${POTADOS_PORT:-4175}:4175"
+      - target: 4175
+        published: "${POTADOS_PORT:-4175}"
+        host_ip: "${POTADOS_BIND:-127.0.0.1}"
+        protocol: tcp
     volumes:
       - history:/var/lib/potados/history
     logging:
@@ -29,7 +33,7 @@ services:
         max-size: 5m
         max-file: "3"
     healthcheck:
-      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:4175/', timeout=2).close()"]
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:4175/healthz', timeout=2).close()"]
       interval: 30s
       timeout: 3s
       start_period: 5s

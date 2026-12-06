@@ -6,7 +6,7 @@ import hybridSort from '../llvm/examples/src/sorting/hybrid_sort.c?raw';
 
 export const templates = {
   hybrid: {
-    label: 'Hybrid Sort (C)',
+    label: 'Hybrid sort',
     entry: 'main.c',
     source: hybridSort,
   },

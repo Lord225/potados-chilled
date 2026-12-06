@@ -671,7 +671,7 @@ function manageProjects() {
   el('delete-project').onclick = async () => {
     const project = selectedProject();
     const isLastProject = workspace.projects.length === 1;
-    const replacement = isLastProject ? '\nA fresh Hybrid Sort project will open.' : '';
+    const replacement = isLastProject ? `\nA fresh ${templates.hybrid.label} project will open.` : '';
     if (!confirm(`Delete “${project.name}” and its local files?${replacement}`)) return;
 
     form.inert = true;
@@ -683,7 +683,7 @@ function manageProjects() {
     }
 
     if (workspace.active === project.id) {
-      if (isLastProject) workspace.projects.push(newProject('Hybrid Sort', 'hybrid'));
+      if (isLastProject) workspace.projects.push(newProject(templates.hybrid.label, 'hybrid'));
       const next = workspace.projects[index] ?? workspace.projects.at(-1);
       workspace.active = next.id;
       editor = primaryEditor;
@@ -850,8 +850,14 @@ async function initialize() {
   db = await openWorkspace();
   workspace = await loadWorkspace(db);
   if (!workspace) {
-    const project = newProject('Hybrid Sort', 'hybrid');
+    const project = newProject(templates.hybrid.label, 'hybrid');
     workspace = { active: project.id, projects: [project] };
+  }
+  if (!workspace.hybridSortRenamed) {
+    for (const project of workspace.projects) {
+      if (project.name === 'Hybrid Sort') project.name = templates.hybrid.label;
+    }
+    workspace.hybridSortRenamed = true;
   }
   try {
     const response = await fetch('./api/toolchain', { signal: AbortSignal.timeout(3_000) });

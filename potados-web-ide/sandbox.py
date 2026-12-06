@@ -11,11 +11,55 @@ READ_FILE = 1 << 2
 READ_DIR = 1 << 3
 EXECUTE = 1
 WRITE_FILE = 1 << 1
+CLONE_NEWUSER = 0x10000000
+SCMP_CMP_MASKED_EQ = 7
 
 
 class PathRule(c.Structure):
     _pack_ = 1
     _fields_ = [("access", c.c_uint64), ("fd", c.c_int32)]
+
+
+class SyscallArgument(c.Structure):
+    _fields_ = [
+        ("index", c.c_uint),
+        ("operation", c.c_int),
+        ("mask", c.c_uint64),
+        ("value", c.c_uint64),
+    ]
+
+
+def wrap_build(root, workspace, command):
+    """Mount only the compiler runtime and this job in a new filesystem."""
+    arguments = [
+        "/usr/bin/bwrap",
+        "--unshare-all",
+        "--unshare-user",
+        "--die-with-parent",
+        "--cap-drop",
+        "ALL",
+        "--chdir",
+        str(root),
+    ]
+    for path in (
+        "/lib",
+        "/lib64",
+        "/usr/lib",
+        "/etc/ld.so.cache",
+        "/opt/uv-python",
+        "/opt/potados-llvm",
+        root / ".venv",
+        root / "asm/src/rom.json",
+        root / "llvm/compiler",
+        root / "llvm/build_toolchain.py",
+        root / "potados-web-ide/worker.py",
+        root / "potados-web-ide/sandbox.py",
+    ):
+        path = str(path)
+        arguments.extend(("--ro-bind-try", path, path))
+    arguments.extend(("--dev-bind", "/dev/null", "/dev/null"))
+    arguments.extend(("--bind", str(workspace), str(workspace)))
+    return [*arguments, "--", *command]
 
 
 def restrict_files(workspace, readable, executables):
@@ -64,6 +108,13 @@ def restrict_syscalls():
     seccomp.seccomp_init.restype = c.c_void_p
     seccomp.seccomp_syscall_resolve_name.argtypes = [c.c_char_p]
     seccomp.seccomp_rule_add.argtypes = [c.c_void_p, c.c_uint32, c.c_int, c.c_uint]
+    seccomp.seccomp_rule_add_array.argtypes = [
+        c.c_void_p,
+        c.c_uint32,
+        c.c_int,
+        c.c_uint,
+        c.POINTER(SyscallArgument),
+    ]
     seccomp.seccomp_load.argtypes = [c.c_void_p]
     seccomp.seccomp_release.argtypes = [c.c_void_p]
     context = seccomp.seccomp_init(0x7FFF0000)  # Allow other system calls.
@@ -90,22 +141,39 @@ def restrict_syscalls():
             b"mknodat",
             b"unshare",
             b"setns",
+            b"mount",
+            b"umount2",
+            b"pivot_root",
             b"setsid",
             b"setpgid",
         ):
             number = seccomp.seccomp_syscall_resolve_name(name)
             if number >= 0 and seccomp.seccomp_rule_add(context, deny, number, 0):
                 raise RuntimeError("Could not add compiler syscall filter rule.")
+        # Docker mounts /proc/sys read-only. Prevent nested user namespaces
+        # with seccomp and let libc fall back to clone when it tries clone3.
+        clone = seccomp.seccomp_syscall_resolve_name(b"clone")
+        flags = SyscallArgument(0, SCMP_CMP_MASKED_EQ, CLONE_NEWUSER, CLONE_NEWUSER)
+        if clone < 0 or seccomp.seccomp_rule_add_array(
+            context, deny, clone, 1, c.byref(flags)
+        ):
+            raise RuntimeError("Could not restrict compiler user namespaces.")
+        clone3 = seccomp.seccomp_syscall_resolve_name(b"clone3")
+        if clone3 >= 0 and seccomp.seccomp_rule_add(
+            context, 0x00050000 | errno.ENOSYS, clone3, 0
+        ):
+            raise RuntimeError("Could not restrict compiler clone3 calls.")
         if seccomp.seccomp_load(context):
             raise RuntimeError("Could not enforce compiler syscall filter.")
     finally:
         seccomp.seccomp_release(context)
 
 
-def isolate(workspace, readable, executables):
+def isolate(workspace, readable, executables, *, filesystem_sandboxed=False):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (18, 19))
     resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     resource.setrlimit(resource.RLIMIT_FSIZE, (8 * 1024**2, 8 * 1024**2))
-    restrict_files(workspace, readable, executables)
+    if not filesystem_sandboxed:
+        restrict_files(workspace, readable, executables)
     restrict_syscalls()

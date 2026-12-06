@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,16 +24,19 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .history import History
+from .sandbox import wrap_build
 
 ROOT = Path(__file__).resolve().parents[1]
 INCLUDE = ROOT / "llvm/compiler/include"
 MAX_REQUEST = 512 * 1024
 JOBS = BoundedSemaphore(2)
+EDITOR_AUTH_CHECKS = BoundedSemaphore(4)
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 ASSET = re.compile(r"/assets/[A-Za-z0-9_.-]+")
 LOG = logging.getLogger("potados")
 PUBLIC_ORIGIN = "https://redstonefun.pl"
 PUBLIC_HOST = "redstonefun.pl"
+LOGIN_REDIRECT = PUBLIC_ORIGIN + "/login?next=/potados/"
 REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "false").strip().lower()
 LOGIN_CHECK = urlsplit(
     os.environ.get("POTADOS_REDSTONEFUN_LOGIN_URL", PUBLIC_ORIGIN + "/login")
@@ -236,6 +240,9 @@ def build(request, validated):
             LC_ALL="C.UTF-8",
             PYTHONDONTWRITEBYTECODE="1",
         )
+        if os.environ.get("POTADOS_SANDBOX") == "bwrap":
+            command = wrap_build(ROOT, workspace, command)
+            env["POTADOS_SANDBOX"] = "bwrap"
         with (workspace / "compiler.log").open("w+b") as output:
             with subprocess.Popen(
                 command,
@@ -254,7 +261,7 @@ def build(request, validated):
                     result["diagnostics"].append("Build timed out.")
                     return result
 
-            if not (workspace / "sandbox-ready").is_file():
+            if not (workspace / "sandbox-ready").is_file(follow_symlinks=False):
                 output.seek(0)
                 LOG.error("Compiler sandbox startup failed: %r", output.read(4096))
                 raise RuntimeError("The compiler sandbox could not start.")
@@ -268,10 +275,18 @@ def build(request, validated):
                     "The compiler stopped or reached a resource limit."
                 )
             return result
-        return {
-            **result,
-            **json.loads((workspace / "result.json").read_text(encoding="utf-8")),
-        }
+        # A worker can modify the job directory. Read only the bounded regular
+        # result file, even if a failed worker left a different entry there.
+        fd = os.open(
+            workspace / "result.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+        with os.fdopen(fd, "rb") as output:
+            if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
+                raise ValueError("Invalid compiler result file.")
+            data = output.read(8 * 1024**2 + 1)
+            if len(data) > 8 * 1024**2:
+                raise ValueError("Compiler result is too large.")
+        return {**result, **json.loads(data)}
 
 
 class Server(ThreadingHTTPServer):
@@ -365,8 +380,14 @@ class Handler(SimpleHTTPRequestHandler):
         )
 
     def do_GET(self):
-        if not self.request_origin():
+        origin = self.request_origin()
+        if not origin:
             self.send_json({"error": "Unrecognized IDE address."}, 403)
+        elif self.path == "/healthz" and origin != PUBLIC_ORIGIN:
+            self.send_json({"status": "ok"})
+        elif self.path == "/":
+            if self.allow_editor():
+                super().do_GET()
         elif self.path == "/api/toolchain":
             files = sorted(INCLUDE.glob("*.h")) + [ROOT / "potados_spec.md"]
             self.send_json(
@@ -380,6 +401,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_HEAD(self):
         if not self.request_origin():
             self.send_json({"error": "Unrecognized IDE address."}, 403)
+        elif self.path == "/":
+            if self.allow_editor():
+                super().do_HEAD()
         elif self.static_allowed():
             super().do_HEAD()
         else:
@@ -397,13 +421,16 @@ class Handler(SimpleHTTPRequestHandler):
             return
         expected = self.request_origin()
         origins = self.headers.get_all("Origin") or []
-        needs_login = expected == PUBLIC_ORIGIN or REQUIRE_AUTH == "true"
-        if not expected or ((origins or needs_login) and origins != [expected]):
+        public_request = expected == PUBLIC_ORIGIN
+        needs_login = REQUIRE_AUTH == "true"
+        if not expected or (
+            (origins or public_request or needs_login) and origins != [expected]
+        ):
             self.reject("origin", 403, "Builds must come from the IDE.")
             return
         cookies = (
             redstonefun_cookies(self.headers.get_all("Cookie") or [])
-            if needs_login
+            if public_request or needs_login
             else ""
         )
         if needs_login and not cookies:
@@ -425,7 +452,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.reject("size", 413, "Build request exceeds the 512 KiB limit.")
             return
         # Nginx limits public clients individually. Its connection to Docker has a shared IP.
-        peer = None if expected == PUBLIC_ORIGIN else self.client_address[0]
+        peer = None if public_request else self.client_address[0]
         if not RATE.allow(peer):
             self.reject("rate", 429, "Build rate limit reached. Try again shortly.")
             return
@@ -433,30 +460,60 @@ class Handler(SimpleHTTPRequestHandler):
             self.reject("busy", 503, "The compiler is busy. Try again shortly.")
             return
         try:
-            if cookies and not self.verify_login(cookies):
+            signed_in = self.check_login(cookies) if cookies else False
+            if needs_login and signed_in is not True:
+                if signed_in is None:
+                    self.reject(
+                        "auth_unavailable",
+                        503,
+                        "RedstoneFUN sign-in is unavailable. Try again shortly.",
+                    )
+                else:
+                    self.require_login()
                 return
-            self.handle_build(length)
+            self.handle_build(length, signed_in)
         finally:
             JOBS.release()
 
-    def verify_login(self, cookies):
+    def check_login(self, cookies):
         try:
-            if is_signed_in(cookies):
-                return True
+            return is_signed_in(cookies)
         except (OSError, HTTPException):
+            return None
+
+    def allow_editor(self):
+        if REQUIRE_AUTH != "true":
+            return True
+        cookies = redstonefun_cookies(self.headers.get_all("Cookie") or [])
+        signed_in = False
+        if cookies:
+            if not EDITOR_AUTH_CHECKS.acquire(blocking=False):
+                self.reject("auth_busy", 503, "RedstoneFUN sign-in check is busy.")
+                return False
+            try:
+                signed_in = self.check_login(cookies)
+            finally:
+                EDITOR_AUTH_CHECKS.release()
+        if signed_in is True:
+            return True
+        if signed_in is None:
             self.reject(
                 "auth_unavailable",
                 503,
                 "RedstoneFUN sign-in is unavailable. Try again shortly.",
             )
         else:
-            self.require_login()
+            self.send_response(302)
+            self.send_header("Location", LOGIN_REDIRECT)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
         return False
 
     def require_login(self):
         self.send_json({"error": "Sign in to RedstoneFUN to build."}, 401)
 
-    def handle_build(self, length):
+    def handle_build(self, length, signed_in):
         try:
             body = self.rfile.read(length)
             if len(body) != length:
@@ -503,7 +560,7 @@ class Handler(SimpleHTTPRequestHandler):
                 status=result["status"],
                 elapsed_ms=round((time.monotonic() - started) * 1000),
             )
-            self.send_json({**result, "buildId": build_id})
+            self.send_json({**result, "buildId": build_id, "signedIn": signed_in})
 
 
 def main():
@@ -531,9 +588,7 @@ def main():
         )
     assets = ROOT / "potados-web-ide/build"
     if not (assets / "index.html").is_file():
-        parser.error(
-            "Build the frontend with npm --prefix potados-web-ide run build."
-        )
+        parser.error("Build the frontend with npm --prefix potados-web-ide run build.")
     handler = functools.partial(Handler, directory=str(assets))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     history = History(args.history)

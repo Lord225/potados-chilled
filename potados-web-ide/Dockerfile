@@ -36,19 +36,21 @@ RUN apt-get update \
 WORKDIR /app
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 COPY pyproject.toml uv.lock README.md ./
-COPY asm/ asm/
+COPY asm/pyproject.toml asm/README.md asm/
+COPY asm/src/ asm/src/
 RUN uv sync --frozen --no-dev --no-editable --no-install-package pytest \
     --no-install-package cocotb --no-install-package potados-emulator
 
 FROM ubuntu:24.04
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libedit2 libffi8 libseccomp2 libstdc++6 libxml2 libz3-4 libzstd1 zlib1g \
+    && apt-get install -y --no-install-recommends bubblewrap ca-certificates libedit2 libffi8 libseccomp2 libstdc++6 libxml2 libz3-4 libzstd1 zlib1g \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV LLVM_BUILD=/opt/potados-llvm \
     LD_LIBRARY_PATH=/opt/potados-llvm/lib \
     POTADOS_MODULE=/opt/potados-llvm/Potados.so \
     PYTHONDONTWRITEBYTECODE=1 \
+    POTADOS_SANDBOX=bwrap \
     POTADOS_HISTORY=/var/lib/potados/history
 COPY --from=toolchain /toolchain/ /opt/potados-llvm/
 COPY --from=python-deps /opt/uv-python/ /opt/uv-python/

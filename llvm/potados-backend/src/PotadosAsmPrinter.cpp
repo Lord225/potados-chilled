@@ -348,11 +348,17 @@ public:
   }
   void emitEndOfAsmFile(Module &M) override {
     text("__potados_init:");
+    // Keep short runs straight-line. Clear eight words per loop iteration to
+    // amortize the branch cost, then emit ordinary stores for any tail.
+    constexpr uint64_t ZeroFillWords = 8;
+    constexpr uint64_t MinZeroFillWords = 2 * ZeroFillWords;
     std::optional<uint64_t> StoreBase;
     std::optional<unsigned> LastConstant;
     for (auto &G : M.globals()) {
-      if (!Addresses.count(&G))
+      auto Global = Addresses.find(&G);
+      if (Global == Addresses.end())
         continue;
+      uint64_t Base = Global->second;
       auto Size =
           M.getDataLayout().getTypeAllocSize(G.getValueType()).getFixedValue();
       SmallVector<uint8_t, 64> Bytes(alignTo(Size, 2), 0);
@@ -361,10 +367,38 @@ public:
                   MutableArrayRef<uint8_t>(Bytes).take_front(Size)))
         report_fatal_error(Twine("unsupported POTADOS global initializer: ") +
                            G.getName());
-      for (uint64_t I = 0; I < Bytes.size(); I += 2) {
+      auto HasSymbol = [&](uint64_t I) {
+        return SymbolBytes.count(I) || SymbolBytes.count(I + 1);
+      };
+      for (uint64_t I = 0, ZeroEnd = 0; I < Bytes.size();) {
         unsigned V = Bytes[I] | unsigned(Bytes[I + 1]) << 8;
+        bool Symbolic = HasSymbol(I);
+        uint64_t Address = Base + I / 2;
+        if (!V && !Symbolic && I >= ZeroEnd) {
+          ZeroEnd = I + 2;
+          while (ZeroEnd < Bytes.size() && !Bytes[ZeroEnd] &&
+                 !Bytes[ZeroEnd + 1] && !HasSymbol(ZeroEnd))
+            ZeroEnd += 2;
+          if (ZeroEnd - I >= 2 * MinZeroFillWords) {
+            uint64_t FillEnd = I + alignDown(ZeroEnd - I, 2 * ZeroFillWords);
+            uint64_t EndAddress = Base + FillEnd / 2;
+            std::string Loop =
+                "__potados_init_zero_" + std::to_string(LocalLabel++);
+            loadWordConstant("R6", Address);
+            loadWordConstant("R4", EndAddress);
+            text(Loop + ":");
+            for (uint64_t Offset = 0; Offset < ZeroFillWords; ++Offset)
+              inst("ST ZERO, [R6 + " + Twine(Offset) + "]");
+            inst("ADDI R6, " + Twine(ZeroFillWords));
+            inst("JNE R6, R4, " + Loop);
+            StoreBase = EndAddress;
+            I = FillEnd;
+            continue;
+          }
+        }
+
         StringRef Src = "R5";
-        if (SymbolBytes.count(I) || SymbolBytes.count(I + 1)) {
+        if (Symbolic) {
           inst("LI R5, " + (SymbolBytes.count(I) ? SymbolBytes[I]
                                                   : std::to_string(Bytes[I])));
           inst("LUI R6, " + (SymbolBytes.count(I + 1)
@@ -380,12 +414,12 @@ public:
         } else {
           Src = "ZERO";
         }
-        uint64_t Address = Addresses[&G] + I / 2;
         if (!StoreBase || Address < *StoreBase || Address - *StoreBase > 31) {
           loadWordConstant("R6", Address);
           StoreBase = Address;
         }
         inst("ST " + Src + ", [R6 + " + Twine(Address - *StoreBase) + "]");
+        I += 2;
       }
     }
     inst("JMPR R7");

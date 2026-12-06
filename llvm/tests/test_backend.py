@@ -282,3 +282,30 @@ def test_constant_bubble_sort_eliminates_stack_accesses(
         "LI R2, 1",
         "JMPR R7",
     ]
+
+
+def test_startup_clears_long_zero_runs_in_dirty_ram(
+    compile_program: Callable[..., Path], tmp_path: Path
+) -> None:
+    output = compile_program("""
+        volatile struct {
+            unsigned first;
+            unsigned large[198];
+            unsigned middle;
+            unsigned small[16];
+            unsigned last;
+        } data = {0x1234, {0}, 0x1234, {0}, 0x5678};
+
+        int main(void) { return 0; }
+    """, tmp_path, opt="Oz")
+    program = assemble_file(output)
+    assert len(program.dense_words()) < 64
+    expected = [0x1234, *([0] * 198), 0x1234, *([0] * 16), 0x5678]
+    base = program.symbols["data"]
+    with CPU(program) as cpu:
+        for address in range(base - 1, base + len(expected)):
+            cpu.write(address, 0xffff)
+        cpu.run(max_cycles=10000, breakpoints={program.symbols["main"]})
+        assert cpu.pc == program.symbols["main"]
+        assert cpu.ram[base - 1] == 0xffff
+        assert list(cpu.ram[base:base + len(expected)]) == expected

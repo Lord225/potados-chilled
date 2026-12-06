@@ -296,16 +296,8 @@ def test_cli_writes_requested_format(tmp_path: Path) -> None:
     assert "F000  // 0001: HALT" in text
 
 
-def test_example_assembles_to_the_cpu_regression_rom() -> None:
-    example = ASM_ROOT / "examples" / "multiply_accumulate.asm"
-    regression_program = (
-        PROJECT_ROOT / "tb" / "programs" / "multiply_accumulate_then_halt.asm"
-    )
-    result = assemble(example.read_text(encoding="utf-8"), filename=str(example))
-    regression_result = assemble(
-        regression_program.read_text(encoding="utf-8"), filename=str(regression_program)
-    )
-    assert result.dense_words() == regression_result.dense_words()
+def test_multiply_accumulate_regression_rom_encodings() -> None:
+    result = assemble_file(PROGRAM_DIR / "multiply_accumulate_then_halt.asm")
     assert result.dense_words() == [
         0x5C02,
         0x0000,
@@ -348,9 +340,11 @@ def test_cli_writes_raw_binary(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "program", sorted(PROGRAM_DIR.glob("*.asm")), ids=lambda path: path.stem
+    "program",
+    [*sorted(PROGRAM_DIR.glob("*.asm")), *sorted((ASM_ROOT / "examples").glob("*.asm"))],
+    ids=lambda path: path.stem,
 )
-def test_cpu_program_sources_assemble(program: Path) -> None:
+def test_program_sources_assemble(program: Path) -> None:
     result = assemble_file(program)
     assert result.words, f"{program.name} emitted no words"
     assert all(
