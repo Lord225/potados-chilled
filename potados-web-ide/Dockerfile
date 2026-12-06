@@ -1,10 +1,12 @@
 FROM node:22-bookworm-slim AS frontend
-WORKDIR /app
+WORKDIR /app/potados-web-ide
 COPY potados-web-ide/package.json potados-web-ide/package-lock.json ./
 RUN npm ci
 COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/style.css ./
 COPY potados-web-ide/assets/ ./assets/
 COPY potados-web-ide/public/ ./public/
+COPY asm/examples/bubble_sort.asm asm/examples/collatz.asm /app/asm/examples/
+COPY llvm/examples/src/sorting/bubble_sort.c /app/llvm/examples/src/sorting/
 RUN npm run build
 
 FROM ubuntu:24.04 AS toolchain
@@ -55,7 +57,7 @@ COPY asm/src/rom.json asm/src/
 COPY llvm/build_toolchain.py llvm/
 COPY llvm/compiler/ llvm/compiler/
 COPY potados-web-ide/*.py potados-web-ide/
-COPY --from=frontend /app/build/ potados-web-ide/build/
+COPY --from=frontend /app/potados-web-ide/build/ potados-web-ide/build/
 RUN /opt/potados-llvm/bin/opt --version \
     && /opt/potados-llvm/bin/clang --version \
     && install -d -m 0700 -o 65534 -g 65534 /var/lib/potados/history

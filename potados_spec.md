@@ -7,6 +7,56 @@ Program ROM and data memory each have their own addresses. The program counter (
 
 [Chilled ISA spreadsheet](https://docs.google.com/spreadsheets/d/1d5wmLZqNlshigEdmU5qGjrjvVv5hAJYeYVR_nKdvDiA/edit?gid=1142964434#gid=1142964434) · [Original POTADOS spreadsheet](https://docs.google.com/spreadsheets/d/1-NnwgUP3HjRLlcRqC_TUBodh4z-YHebsGjMtsGbqros/edit?gid=1708784066#gid=1708784066)
 
+## Assembly syntax
+
+### First program
+
+Save this as `first.asm`. It writes 42 to RAM, reads it back into R4, and halts with PASS if the values match.
+
+```asm
+.equ RAM_BASE, 0x0800
+.org 0
+start:
+    LI   R2, RAM_BASE   ; address of the first RAM word
+    LLI  R3, 42
+    ST   R3, [R2]
+    LD   R4, [R2]
+    JNE  R4, R3, failed
+    HALT PASS
+failed:
+    HALT ERROR
+```
+
+### Lines and operands
+
+- Write one instruction per line. Separate operands with commas. Blank lines and indentation are optional. A `;` or `#` outside quotes starts a comment.
+- Define a label as `name:` on its own line or before an instruction or directive. Labels name ROM word addresses and can be used before their definition, as in `JNE R4, R3, failed`. Names start with a letter or underscore and may also contain digits.
+- Mnemonics, directives, and register names are case-insensitive. Labels and names defined with `.equ` are case-sensitive. Registers are `R0` through `R7`, with `ZERO` for `R0` and `SP` for `R1`.
+- Use decimal (`42`), hex (`0x2A`), binary (`0b101010`), octal (`0o52`), or character literals (`'A'`). Expressions support `+`, `-`, parentheses, and symbols. For example, `LI R2, RAM_BASE + 1` loads the next RAM address.
+- Arithmetic generally puts the destination first. `SUB R4, R2, R3` means `R4 = R2 - R3`. The two-operand form `ADD R2, R3` means `R2 = R2 + R3`.
+- `LD R4, [R2 + 3]` reads into R4 and `ST R4, [R2 - 1]` writes from R4. The assembler also accepts `LD R4, R2, 3` and the zero-offset forms `LD R4, [R2]` and `LD R4, R2`. Use `LDSP R4, -1` or `STSP R4, -1` to address relative to SP. Set SP to a valid RAM address before using the stack, for example with `LI SP, 0x0800`. See [Instructions](#instructions) for displacement and immediate ranges.
+- Direct jumps take absolute ROM word addresses. Use `JMP label` for an unconditional jump, `JL R2, R3, label` to jump if R2 is less than R3 (signed), or `JMPR R2` to jump to the address in a register.
+
+Use `LI` or `LEA` for full-word constants and label addresses. The assembler emits one word for a signed 8-bit constant and two words for a label or a larger constant. Other shorthand includes `MOV R2, R3` (copy), `CLR R2` (zero), `INC R2`, `DEC R2`, and `NEG R2, R3`. `CALL label` is `JAL R7, label`, and `RET` is `JMPR R7`. Save R7 before a nested call if you need to return to the original caller.
+
+### Directives
+
+The assembler starts emitting at ROM word 0. ROM and RAM have separate address spaces. Use `ST` to initialize RAM at runtime.
+
+| Syntax | Effect |
+| --- | --- |
+| `.org 0x20` | Set the next ROM word address to `0x20`. |
+| `.section table, 0x20` | Set the next ROM word address and define `table` at that address. `.section 0x20` leaves out the name. |
+| `.equ LIMIT, 42` | Define a constant without emitting a word. |
+| `.word 0x1234, -1` | Emit one 16-bit word per value. `.dw` is an alias. |
+| `.byte 0x12, 0x34` | Emit each 8-bit value in its own 16-bit ROM word. `.db` is an alias. |
+| `.string "OK\0"` | Emit one word per 8-bit character. Include `\0` explicitly when you need a terminator. |
+| `.space 4, 0x1234` | Emit four words with the given fill value. `.space 4` fills with zeros. |
+
+Addresses passed to `.org` and `.section`, values assigned with `.equ`, and counts passed to `.space` must resolve where they are written. The assembler reports errors for overlapping output words.
+
+For expressions that need part of a word, `%hi(value)` and `%lo(value)` return the upper and lower bytes. `%rel(label)` gives the label's displacement from the current word address. Jumps normally take the label directly.
+
 ## ISA
 
 ```text
@@ -95,8 +145,6 @@ zero for them.
 - Shift counts range from 0 to 15. Zero copies the source. The `SH` and `ASH` aliases also accept negative counts for right shifts.
 - FPU uses IEE binary16 standard, but operation results may differ from specs.
 
-
-
 ## Comparisons and jumps
 
 Set instructions write 0 or 1. For example, `SL R4, R2, R3` sets R4 to 1 if
@@ -139,19 +187,6 @@ can fill all 12 payload bits. The CPU reads the low three as the message.
 | 0 | ZERO (R0) | Always reads as zero. Writes have no effect. |
 | 1 | SP (R1) | Stack pointer, used for PUSH, POP, LDSP and STSP |
 | 2–7 | R2–R7 | General-purpose registers. |
-
-## First program
-
-```asm
-    LI   R2, 0x0800
-    LLI  R3, 42
-    ST   R3, [R2]
-    LD   R4, [R2]
-    HALT PASS
-```
-
-This stores 42 in the first RAM word, loads it into R4, and halts with PASS.
-See the [assembler README](asm/README.md) for running examples and exporting ROMs.
 
 ## RAM and I/O (Minecraft)
 

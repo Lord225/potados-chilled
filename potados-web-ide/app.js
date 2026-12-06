@@ -109,10 +109,11 @@ let workspace;
 let draggedFile;
 
 function newProject(name, template) {
+  const { entry, source } = templates[template];
   return {
-    id: crypto.randomUUID(), name, files: { 'main.c': templates[template] },
-    entry: 'main.c', optimization: 'Oz', mode: 'schematic', runtime: false, revision: 0,
-    open: ['main.c'], active: 'main.c', sideOpen: [], side: null, result: null,
+    id: crypto.randomUUID(), name, files: { [entry]: source },
+    entry, optimization: 'O3', mode: 'schematic', runtime: false, revision: 0,
+    open: [entry], active: entry, sideOpen: [], side: null, result: null,
   };
 }
 
@@ -869,6 +870,7 @@ async function initialize() {
     showProject(activeProject());
   };
   el('manage-projects').onclick = manageProjects;
+  el('template').replaceChildren(...Object.entries(templates).map(([id, { label }]) => new Option(label, id)));
   el('new-project').onclick = () => {
     el('project-form').reset();
     el('project-dialog').returnValue = '';

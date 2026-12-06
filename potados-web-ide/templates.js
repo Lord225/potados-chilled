@@ -1,5 +1,12 @@
+import bubbleSort from '../asm/examples/bubble_sort.asm?raw';
+import collatz from '../asm/examples/collatz.asm?raw';
+import bubbleSortC from '../llvm/examples/src/sorting/bubble_sort.c?raw';
+
 export const templates = {
-  hybrid: `#include <stdint.h>
+  hybrid: {
+    label: 'Hybrid Sort (C)',
+    entry: 'main.c',
+    source: `#include <stdint.h>
 
 enum { COUNT = 16, INSERTION_CUTOFF = 5 };
 
@@ -43,24 +50,50 @@ static void hybrid_sort(int16_t *values, int first, int last) {
 }
 
 // Return zero on success or the position of the first wrong element (1–16).
-static int assert_sorted(const int16_t *values) {
-    const int16_t expected[COUNT] = {-9, -4, -4, -1, 0, 1, 2, 3,
-                                      3,  5,  6,  7, 8, 11, 12, 16};
+static int check_result(const int16_t *values) {
+    const int16_t expected[COUNT] = {
+        -9, -4, -4, -1, 0, 1, 2, 3,
+         3,  5,  6,  7, 8, 11, 12, 16,
+    };
     for (int i = 0; i < COUNT; ++i) {
-        if (values[i] != expected[i]) return i + 1;
+        if (values[i] != expected[i]) {
+            return i + 1;
+        }
     }
     return 0;
 }
 
 int main(void) {
-    int16_t values[COUNT] = {7, -4, 3, 16, 0, 12, -9, 3,
-                             2, 11, -1, 6, 5, -4, 8, 1};
+    int16_t values[COUNT] = {
+        7, -4,  3, 16, 0, 12, -9, 3,
+        2, 11, -1,  6, 5, -4,  8, 1,
+    };
     hybrid_sort(values, 0, COUNT - 1);
-    return assert_sorted(values);
+    return check_result(values);
 }
 `,
-  empty: `int main(void) {
+  },
+  bubbleC: {
+    label: 'Bubble Sort (C)',
+    entry: 'bubble_sort.c',
+    source: bubbleSortC,
+  },
+  bubbleAsm: {
+    label: 'Bubble Sort (assembly)',
+    entry: 'bubble_sort.asm',
+    source: bubbleSort,
+  },
+  collatz: {
+    label: 'Collatz Sequence (assembly)',
+    entry: 'collatz.asm',
+    source: collatz,
+  },
+  empty: {
+    label: 'Empty Main (C)',
+    entry: 'main.c',
+    source: `int main(void) {
     return 0;
 }
 `,
+  },
 };
