@@ -1,11 +1,11 @@
 # POTADOS Chilled instruction set
 
-Most instructions take one 16-bit word. Conditional jumps, JMP and JAL take
-a second word with a bit-reversed absolute address. JALR takes a second word
-too. The assembler emits `0000` for it, and the CPU skips it. JMPR takes one
-word.
+POTADOS Chilled is a 16-bit, word-addressed CPU. Program ROM and data memory
+each have their own addresses. The program counter (PC) starts at ROM word zero.
 
-## Opcodes
+[Chilled ISA spreadsheet](https://docs.google.com/spreadsheets/d/1d5wmLZqNlshigEdmU5qGjrjvVv5hAJYeYVR_nKdvDiA/edit?gid=1142964434#gid=1142964434) · [Original POTADOS spreadsheet](https://docs.google.com/spreadsheets/d/1-NnwgUP3HjRLlcRqC_TUBodh4z-YHebsGjMtsGbqros/edit?gid=1708784066#gid=1708784066)
+
+## ISA
 
 ```text
 NOP  0000 000 000 000 000
@@ -29,7 +29,7 @@ LSH  0010 IIII 10 SRC_B DST
 RASH 0011 IIII 01 SRC_B DST
 LASH 0011 IIII 10 SRC_B DST
 
-ADDI 0100 IIIIIIII 0 SDP
+ADDI 0100 IIIIIIII 0 DST
 LLI  0101 IIIIIIII 0 DST
 LUI  0101 IIIIIIII 1 DST
 
@@ -63,82 +63,147 @@ FTOU 1110 DST 111 000 SRC_A
 HALT 1111 IIIIIIIIIIII
 ```
 
-## Registers and operands
+The assembler and decoder accept the FPU opcodes. The current RTL returns
+zero for them.
 
-ZERO is register 0, SP is 1, and R2 through R7 are 2 through 7. Assembly
-mnemonics and register names are case-insensitive.
+## Instructions
 
-`OP DST, A, B` puts A in bits [2:0] and B in [5:3]. SUB computes A − B.
-The same source layout applies to comparisons, branches, and binary FPU
-instructions. NOT complements B and leaves the A field zero. FPU
-conversions use A. Regular destinations, including JAL, POP, and JALR, go
-in [11:9]. Immediate loads, ADDI, memory operations, and shifts use [2:0].
+| Example | What it does |
+| --- | --- |
+| `NOP` | Advances to the next instruction. |
+| `ADD R4, R2, R3`, `SUB R4, R2, R3` | Stores R2 plus R3 or R2 minus R3 in R4 |
+| `AND`, `OR`, `XOR`, `NOT` | Bitwise operations |
+| `MUL R4, R2, R3` | Multiplies two bytes and stores the product in R4 |
+| `LLI R2, -1` | Loads a signed immediate. Here R2 becomes `0xFFFF`. |
+| `LUI R2, 0x12` | Loads the upper byte and clears the lower byte |
+| `LI R2, 0x1234` | Assembler shorthand for loading a full word or label address |
+| `ADDI R2, -1` | Adds an immediate to R2 in place |
+| `LD R4, [R2 + 3]`, `ST R4, [R2 - 1]` | Loads or stores a word at a register plus an offset |
+| `LDSP R4, -1`, `STSP R4, -1` | Loads or stores a word at SP plus an offset |
+| `PUSH R2`, `POP R2` | PUSH stores at SP, then increments it. POP decrements SP, then reads there. |
+| `HALT SHUT` | Stops the CPU and prints `SHUT` at chat |
 
-- MUL takes the unsigned low eight bits of each operand and returns the
-  full 16-bit product.
-- SGE/SL and JGE/JL compare signed values. SAE/SB and JAE/JB compare unsigned
-  values. SE/JE test equality and SNE/JNE test inequality. Set instructions
-  write 0 or 1.
-- PUSH writes at SP and then increments it. POP decrements SP and reads
-  there. `POP SP` installs the popped value in SP.
-- JAL and JALR save PC+2. JALR reads the target register before writing the
-  destination, even when both use the same register.
-- The assembler and decoder know the FPU opcodes. The CPU currently returns
-  zero for them.
+`RSH DST, SRC, N` shifts right with zero fill. `RASH` fills with the sign bit.
+`LSH` and `LASH` shift left and keep the low 16 bits.
 
-## Immediates
+- `MUL` uses the unsigned low eight bits of each source and keeps the full 16-bit product.
+- `LLI` and `ADDI` accept immediates from −128 to 127.
+- `LD` and `ST` take offsets from −32 to 31. `LDSP` and `STSP` take offsets from −128 to 127.
+- `POP SP` installs the popped word as the new SP.
+- Shift counts range from 0 to 15. Zero copies the source. The `SH` and `ASH` aliases also accept negative counts for right shifts.
+- FPU uses IEE binary16 standard, but operation results may differ from specs.
 
-In the first word, immediates start at bit 11 with the least significant
-bit first.
 
-| Immediate | Instruction bits | Range or use |
+
+## Comparisons and jumps
+
+Set instructions write 0 or 1. For example, `SL R4, R2, R3` sets R4 to 1 if
+R2 is less than R3 as a signed value. `JL R2, R3, loop` jumps on the same
+condition.
+
+| Condition | Set | Jump |
 | --- | --- | --- |
-| IMM4 | [11:8] | Shift count 0..15 |
-| IMM6 | [11:6] | LD/ST displacement −32..31 |
-| IMM8 | [11:4] | LLI, ADDI and LDSP/STSP use −128..127. LUI uses an upper-byte pattern. |
-| IMM16 | Second word, [15:0] | Absolute jump address, bit-reversed |
+| Signed greater than or equal / less than | SGE / SL | JGE / JL |
+| Unsigned above or equal / below | SAE / SB | JAE / JB |
+| Equal / not equal | SE / SNE | JE / JNE |
 
-Bit 3 is zero for ADDI, LDSP, and STSP. It selects LLI (0) or LUI (1).
-LLI sign-extends its byte. `LLI -1` loads FFFF and `LLI -128` loads FF80.
-LUI clears the bottom byte. ADDI adds a signed byte to the same register.
-Memory displacements count words.
-
-`JMP 0x1234` emits `B040 2C48`. The J and CALL aliases use the same address
-encoding. Register targets, label values, and `.word` data keep their usual
-bit order.
-
-## Shifts
-
-`RSH DST, SRC, N` shifts right with zero fill. RASH fills with the sign bit.
-LSH and LASH shift left and keep the low 16 bits. A count of zero copies SRC.
-The previous value in DST is irrelevant.
-
-Bits [7:6] are `01` for right or `10` for left. The reversed count is in
-[11:8], SRC in [5:3] and DST in [2:0]. `RSH R4, R3, 5` encodes as `2A5C`.
-
-`SH` and `ASH` also accept a signed count from −15 through 15. Negative
-counts shift right. Zero and positive counts shift left.
+- `JMP label` jumps to a label. `JMPR R2` jumps to the address in R2.
+- `JAL R7, label` and `JALR R7, R2` save the return address in R7 before jumping.
+  Both occupy two words and save PC+2. JALR uses the old target value if its
+  target and link registers are the same.
+- `JMPR R7` returns from a call that saved its link in R7.
 
 ## HALT messages
 
-`HALT` can carry a 12-bit number, such as `HALT 0xABC`. The low three bits
-hold the named message. Every code halts the CPU.
+All HALT codes stop the CPU. The message is available to the board or debugger.
 
 | Name | Code | Word |
 | --- | --- | --- |
-| NONE | 0 | F000 |
-| SHUT | 1 | F001 |
-| PASS | 2 | F002 |
-| WAIT | 3 | F003 |
-| ERROR | 4 | F004 |
-| BREAK (or BRAKE) | 5 | F005 |
-| ASSERT | 6 | F006 |
+| NONE | 0 | `F000` |
+| SHUT | 1 | `F001` |
+| PASS | 2 | `F002` |
+| WAIT | 3 | `F003` |
+| ERROR | 4 | `F004` |
+| BREAK (or BRAKE) | 5 | `F005` |
+| ASSERT | 6 | `F006` |
 
-Plain `HALT` uses NONE. The other names also work by themselves, for example
-`PASS` or `BREAK`.
+Bare `HALT` uses NONE. `PASS` is shorthand for `HALT PASS`. A numeric operand
+can fill all 12 payload bits. The CPU reads the low three as the message.
 
-## Memory
+## Registers
 
-The Minecraft RAM window is `0x0800..0x09FF` (512 words). Address `0x0800`
-selects RAM word zero. SP starts there and points to the next free word.
-Program ROM has its own address space and starts at PC zero.
+| Number | Name | Use |
+| --- | --- | --- |
+| 0 | ZERO (R0) | Always reads as zero. Writes have no effect. |
+| 1 | SP (R1) | Stack pointer, used for PUSH, POP, LDSP and STSP |
+| 2–7 | R2–R7 | General-purpose registers. |
+
+## First program
+
+```asm
+    LI   R2, 0x0800
+    LLI  R3, 42
+    ST   R3, [R2]
+    LD   R4, [R2]
+    HALT PASS
+```
+
+This stores 42 in the first RAM word, loads it into R4, and halts with PASS.
+See the [assembler README](asm/README.md) for running examples and exporting ROMs.
+
+## RAM and I/O (Minecraft)
+
+Addresses and displacements count **16-bit words**. The word after
+`0x0800` is `0x0801`. The Minecraft target uses this data map.
+
+| Address range | Destination |
+| --- | --- |
+| `0x0000–0x07FF` | I/O |
+| `0x0800–0x0FFF` | RAM, 2048 words |
+
+### I/O
+
+
+
+
+The bundled Minecraft ROM template holds 1024 instruction words.
+
+## RAM and I/O (Tang)
+
+| Address range | Destination |
+| --- | --- |
+| `0x0800–0x09FF` | RAM, 512 words |
+| `0x8000–0x8005` | Six LED registers |
+| `0x8006–0x8007` | Button inputs |
+
+`RAM_LOW_ADDRESS` and `RAM_HIGH_ADDRESS` set the inclusive RAM bounds in RTL.
+Data accesses outside RAM go to the I/O bus. The board decodes the low four
+address bits, so the LED and button registers also respond at other I/O
+addresses with the same low bits.
+
+The Tang Nano ROM holds 8,192 instruction words. The standalone RTL core
+defaults to 32,768.
+
+
+## Machine encoding
+
+Most instructions occupy one word. Conditional jumps, JMP, and JAL have a
+second word containing the bit-reversed absolute target. JALR has a second
+word that the CPU skips. The assembler emits `0000` there.
+
+The opcode table shows bits from 15 down to 0. For a register form such as
+`SUB R4, R2, R3`, `DST` is R4, `SRC_A` is R2, and `SRC_B` is R3.
+`PTR` is the base register of an LD or ST. Repeated `I` marks an immediate
+field.
+
+| Field | Where it goes | Use |
+| --- | --- | --- |
+| 4-bit immediate | First word [11:8] | Shift count |
+| 6-bit immediate | First word [11:6] | Signed LD/ST displacement |
+| 8-bit immediate | First word [11:4] | Signed LLI, ADDI, LDSP, or STSP operand, or upper-byte pattern for LUI |
+| `IMM16` | Second word [15:0] | Direct jump target |
+| `DUMMY16` | Second word | Skipped by JALR |
+
+In first-word immediates, immediate bit 0 goes in instruction bit 11 and
+the rest follow toward lower bits. Direct jump targets reverse all 16 bits.
+Register targets, `.word` data, and the HALT payload keep ordinary bit order.

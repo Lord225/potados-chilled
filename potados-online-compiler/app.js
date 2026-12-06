@@ -25,6 +25,14 @@ monaco.editor.defineTheme('gruvbox-dark-hard', {
   rules: [
     { token: 'comment', foreground: '928374', fontStyle: 'italic' },
     { token: 'keyword', foreground: 'fb4934' },
+    ...['bool', 'char', 'double', 'float', 'int', 'long', 'short', 'signed', 'unsigned', 'void', 'wchar_t']
+      .map((type) => ({ token: `keyword.${type}`, foreground: 'fabd2f' })),
+    ...['const', 'extern', 'inline', 'register', 'restrict', 'static', 'volatile']
+      .map((qualifier) => ({ token: `keyword.${qualifier}`, foreground: 'fe8019' })),
+    ...['enum', 'struct', 'typedef', 'union']
+      .map((keyword) => ({ token: `keyword.${keyword}`, foreground: '8ec07c' })),
+    { token: 'keyword.true', foreground: 'd3869b' },
+    { token: 'keyword.false', foreground: 'd3869b' },
     { token: 'keyword.directive', foreground: '8ec07c' },
     { token: 'type', foreground: 'fabd2f' },
     { token: 'number', foreground: 'd3869b' },
@@ -43,6 +51,15 @@ monaco.editor.defineTheme('gruvbox-dark-hard', {
     'editorCursor.foreground': '#fabd2f',
     'editor.selectionBackground': '#504945',
     'editor.inactiveSelectionBackground': '#3c3836',
+    'editorBracketHighlight.foreground1': '#fabd2f',
+    'editorBracketHighlight.foreground2': '#8ec07c',
+    'editorBracketHighlight.foreground3': '#83a598',
+    'editorBracketHighlight.foreground4': '#d3869b',
+    'editorBracketHighlight.foreground5': '#b8bb26',
+    'editorBracketHighlight.foreground6': '#fe8019',
+    'editorBracketHighlight.unexpectedBracket.foreground': '#fb4934',
+    'editorBracketMatch.background': '#3c3836',
+    'editorBracketMatch.border': '#665c54',
     'editorIndentGuide.background1': '#3c3836',
     'editorIndentGuide.activeBackground1': '#665c54',
     'editorWidget.background': '#282828',
@@ -73,6 +90,9 @@ const editorOptions = {
 };
 const primaryEditor = monaco.editor.create(el('editor'), editorOptions);
 const sideEditor = monaco.editor.create(el('side-editor'), editorOptions);
+const primaryGroup = { pane: primaryEditor, tabs: 'tabs', open: 'open', active: 'active' };
+const sideGroup = { pane: sideEditor, tabs: 'side-tabs', open: 'sideOpen', active: 'side' };
+const editorGroups = el('editor-groups');
 let editor = primaryEditor;
 for (const pane of [primaryEditor, sideEditor]) {
   pane.onDidFocusEditorText(() => { editor = pane; });
@@ -84,12 +104,13 @@ let toolchain = {};
 let db;
 let workspace;
 let renameFrom;
+let draggedFile;
 
 function newProject(name, template) {
   return {
     id: crypto.randomUUID(), name, files: { 'main.c': templates[template] },
     entry: 'main.c', optimization: 'Oz', mode: 'schematic', runtime: false, revision: 0,
-    open: ['main.c'], active: 'main.c', result: null,
+    open: ['main.c'], active: 'main.c', sideOpen: [], side: null, result: null,
   };
 }
 
@@ -150,8 +171,7 @@ function mountFile(project, pane, path) {
 
 function showProject(project) {
   el('side-group').hidden = !project.side;
-  el('split').setAttribute('aria-pressed', String(Boolean(project.side)));
-  el('split').textContent = project.side ? 'Close split' : 'Split editor';
+  if (!project.side && editor === sideEditor) editor = primaryEditor;
   mountFile(project, primaryEditor, project.active);
   mountFile(project, sideEditor, project.side);
   render();
@@ -160,11 +180,9 @@ function showProject(project) {
 
 function selectFile(path, focus = true, pane = editor) {
   const project = activeProject();
-  if (pane === sideEditor) project.side = path;
-  else {
-    project.active = path;
-    if (path && !project.open.includes(path)) project.open.push(path);
-  }
+  const group = pane === sideEditor ? sideGroup : primaryGroup;
+  project[group.active] = path;
+  if (path && !project[group.open].includes(path)) project[group.open].push(path);
   showProject(project);
   if (focus && path) {
     editor = pane;
@@ -172,18 +190,57 @@ function selectFile(path, focus = true, pane = editor) {
   }
 }
 
-function toggleSplit() {
-  const project = activeProject();
-  if (project.side) {
-    project.side = null;
-    editor = primaryEditor;
-    showProject(project);
-    primaryEditor.focus();
-    return;
-  }
-  const assembly = Object.keys(project.result?.artifacts ?? {}).find((path) => path.endsWith('.asm'));
-  selectFile(assembly ?? project.active ?? project.entry, true, sideEditor);
+function closeTab(project, group, path) {
+  const files = project[group.open];
+  const index = files.indexOf(path);
+  if (index < 0) return;
+  files.splice(index, 1);
+  if (project[group.active] === path) project[group.active] = files[index] ?? files.at(-1) ?? null;
 }
+
+function clearFileDrag() {
+  draggedFile = null;
+  delete editorGroups.dataset.dropSide;
+}
+
+function makeFileDraggable(element, project, path, group = null) {
+  element.draggable = true;
+  element.ondragstart = (event) => {
+    draggedFile = { project, path, group };
+    event.dataTransfer.effectAllowed = group ? 'move' : 'copy';
+    event.dataTransfer.setData('application/x-potados-file', path);
+  };
+  element.ondragend = clearFileDrag;
+}
+
+function fileDropGroup(event) {
+  if (!draggedFile || draggedFile.project !== activeProject() || !event.dataTransfer.types.includes('application/x-potados-file')) return null;
+  const bounds = editorGroups.getBoundingClientRect();
+  return event.clientX >= bounds.left + bounds.width / 2 ? sideGroup : primaryGroup;
+}
+
+editorGroups.addEventListener('dragover', (event) => {
+  const group = fileDropGroup(event);
+  if (!group) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = draggedFile.group ? 'move' : 'copy';
+  editorGroups.dataset.dropSide = group === sideGroup ? 'right' : 'left';
+}, true);
+editorGroups.addEventListener('dragleave', (event) => {
+  if (!editorGroups.contains(event.relatedTarget)) delete editorGroups.dataset.dropSide;
+});
+editorGroups.addEventListener('drop', (event) => {
+  const group = fileDropGroup(event);
+  if (!group) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const { project, path, group: origin } = draggedFile;
+  clearFileDrag();
+  if (!contentFor(project, path)) return;
+  if (origin && origin !== group) closeTab(project, origin, path);
+  selectFile(path, true, group.pane);
+}, true);
 
 function contentFor(project, path) {
   if (Object.hasOwn(project.files, path)) return { text: project.files[path], editable: true };
@@ -193,6 +250,20 @@ function contentFor(project, path) {
     return { text: toolchain[path.slice(10)], editable: false };
   }
   return null;
+}
+
+function restoreGroupTabs(project) {
+  project.sideOpen ??= project.side ? [project.side] : [];
+  for (const group of [primaryGroup, sideGroup]) {
+    const files = project[group.open].filter((path) => contentFor(project, path));
+    let active = project[group.active];
+    if (active && !contentFor(project, active)) {
+      active = files.at(-1) ?? (group === primaryGroup ? project.entry : null);
+    }
+    if (active && !files.includes(active)) files.push(active);
+    project[group.open] = files;
+    project[group.active] = active;
+  }
 }
 
 function modelKey(project, path) {
@@ -296,6 +367,7 @@ function renderTree(project) {
       }
       const icon = path.endsWith('.c') ? 'C' : path.endsWith('.h') ? 'H' : path.endsWith('.asm') ? '≡' : '▤';
       const item = row(children, path, () => selectFile(path), icon, [project.active, project.side].includes(path));
+      makeFileDraggable(item.querySelector('.filename'), project, path);
       if (!Object.hasOwn(project.files, path)) continue;
       const controls = document.createElement('div');
       controls.className = 'file-controls';
@@ -307,9 +379,8 @@ function renderTree(project) {
           if (!confirm('Delete ' + path + '?')) return;
           delete project.files[path];
           disposeModel(project, path);
-          project.open = project.open.filter((tab) => tab !== path);
-          if (project.active === path) project.active = project.entry;
-          if (project.side === path) project.side = project.entry;
+          closeTab(project, primaryGroup, path);
+          closeTab(project, sideGroup, path);
           invalidate(project);
           showProject(project);
         });
@@ -342,8 +413,9 @@ function renderOutput(project) {
     output.textContent = 'Build the project to generate output.';
   } else {
     const heading = { ok: 'Build complete.', partial: 'Assembly generated. Schematic export failed.', error: 'Build failed.' };
-    output.append((stale ? 'Previous build · ' : '') + heading[result.status] + '\n');
-    if (result.buildId) output.append('Build ID ' + result.buildId + '\n');
+    const summary = document.createElement('strong');
+    summary.textContent = (stale ? 'Previous build · ' : '') + heading[result.status];
+    output.append(summary, '\n');
     for (const diagnostic of result.diagnostics) {
       for (const line of diagnostic.split('\n')) {
         const match = line.match(/^(.+?):(\d+)(?::(\d+))?:/);
@@ -358,6 +430,12 @@ function renderOutput(project) {
           output.append(line + '\n');
         }
       }
+    }
+    if (result.buildId) {
+      const buildId = document.createElement('div');
+      buildId.className = 'build-id';
+      buildId.textContent = 'Build ID ' + result.buildId;
+      output.append(buildId);
     }
   }
 }
@@ -376,28 +454,24 @@ function render() {
   el('projects').value = project.id;
   renderTree(project);
 
-  el('tabs').replaceChildren();
-  for (const path of project.open) {
-    const tab = document.createElement('div');
-    tab.className = 'tab' + (project.active === path ? ' active' : '');
-    const name = button(path.split('/').at(-1), () => selectFile(path, true, primaryEditor));
-    name.title = path;
-    const close = button('×', () => {
-      project.open = project.open.filter((item) => item !== path);
-      selectFile(project.active === path ? project.open.at(-1) ?? null : project.active, true, primaryEditor);
-    }, 'close');
-    close.setAttribute('aria-label', 'Close ' + path);
-    tab.append(name, close);
-    el('tabs').append(tab);
-  }
-  el('side-tabs').replaceChildren();
-  if (project.side) {
-    const tab = document.createElement('div');
-    tab.className = 'tab active';
-    const name = button(project.side.split('/').at(-1), () => selectFile(project.side, true, sideEditor));
-    name.title = project.side;
-    tab.append(name);
-    el('side-tabs').append(tab);
+  for (const group of [primaryGroup, sideGroup]) {
+    const tabs = el(group.tabs);
+    tabs.replaceChildren();
+    for (const path of project[group.open]) {
+      const tab = document.createElement('div');
+      tab.className = 'tab' + (project[group.active] === path ? ' active' : '');
+      const name = button(path.split('/').at(-1), () => selectFile(path, true, group.pane));
+      name.title = path;
+      makeFileDraggable(name, project, path, group);
+      const close = button('×', () => {
+        closeTab(project, group, path);
+        selectFile(project[group.active], true, group.pane);
+        if (group === sideGroup && !project.side) primaryEditor.focus();
+      }, 'close');
+      close.setAttribute('aria-label', 'Close ' + path);
+      tab.append(name, close);
+      tabs.append(tab);
+    }
   }
   renderOutput(project);
 }
@@ -438,9 +512,7 @@ async function buildProject() {
   }
   for (const path of Object.keys(project.result?.artifacts ?? {})) disposeModel(project, path);
   project.result = result;
-  project.open = project.open.filter((path) => contentFor(project, path));
-  if (project.active && !contentFor(project, project.active)) project.active = project.entry;
-  if (project.side && !contentFor(project, project.side)) project.side = project.entry;
+  restoreGroupTabs(project);
   if (project === activeProject()) showProject(project);
   else persist();
 }
@@ -505,6 +577,16 @@ monaco.editor.registerEditorOpener({
 });
 
 monaco.editor.registerCommand('potados.openInclude', (_, path) => selectFile(path));
+primaryEditor.addAction({
+  id: 'potados.splitRight',
+  label: 'Split Editor Right',
+  contextMenuGroupId: 'navigation',
+  keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Backslash],
+  run: () => {
+    const path = workspace && activeProject().active;
+    if (path) selectFile(path, true, sideEditor);
+  },
+});
 for (const pane of [primaryEditor, sideEditor]) {
   pane.addAction({
     id: 'potados.build',
@@ -572,6 +654,7 @@ async function initialize() {
       delete project.files[renameFrom];
       disposeModel(project, renameFrom);
       project.open = project.open.map((item) => item === renameFrom ? path : item);
+      project.sideOpen = project.sideOpen.map((item) => item === renameFrom ? path : item);
       if (project.entry === renameFrom) project.entry = path;
       if (project.active === renameFrom) project.active = path;
       if (project.side === renameFrom) project.side = path;
@@ -591,12 +674,8 @@ async function initialize() {
     invalidate(project);
   };
   el('build').onclick = buildProject;
-  el('split').onclick = toggleSplit;
-
-  const project = activeProject();
-  if (project.active && !contentFor(project, project.active)) project.active = project.entry;
-  if (project.side && !contentFor(project, project.side)) project.side = project.entry;
-  showProject(project);
+  workspace.projects.forEach(restoreGroupTabs);
+  showProject(activeProject());
 }
 
 initialize().catch((error) => status('Could not open browser storage · ' + error.message));

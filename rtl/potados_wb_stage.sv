@@ -2,10 +2,6 @@
 `define POTADOS_WBS_SV
 `include "potados_common.sv"
 
-
-
-
-
 module potados_writeback_stage(
     input writeback_stage_t writeback_stage,
     input logic [15:0] ram_load_data,
@@ -45,6 +41,5 @@ module potados_writeback_stage(
         end
     end
 endmodule
-
 
 `endif

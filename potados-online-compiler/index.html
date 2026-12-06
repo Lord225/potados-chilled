@@ -11,34 +11,42 @@
     <label class="project-picker">Project <select id="projects"></select></label>
     <button id="new-project">New project</button>
     <div class="grow"></div>
-    <button id="split" aria-pressed="false" title="Split editor">Split editor</button>
     <button id="settings">Build settings</button>
     <button id="build" class="primary">Build <kbd>Ctrl+Enter</kbd></button>
   </header>
   <main>
     <aside aria-label="Explorer">
-      <div class="section-heading">Explorer <button id="new-file" title="New header" aria-label="New header">+</button></div>
+      <div class="section-heading">Explorer <button id="new-file" title="New header" aria-label="New header"></button></div>
       <div id="tree"></div>
     </aside>
     <section class="workspace" aria-label="Workspace">
       <div id="editor-groups">
         <section class="editor-group" aria-label="Primary editor">
-          <div class="tabs" id="tabs" aria-label="Open files"></div>
+          <div class="tabs" id="tabs" aria-label="Left group files"></div>
           <div id="editor" class="editor-surface"></div>
         </section>
         <section class="editor-group" id="side-group" aria-label="Side editor" hidden>
-          <div class="tabs" id="side-tabs" aria-label="Side file"></div>
+          <div class="tabs" id="side-tabs" aria-label="Right group files"></div>
           <div id="side-editor" class="editor-surface"></div>
         </section>
       </div>
       <details id="output" open>
         <summary>Build output <span id="rom"></span></summary>
-        <p class="archive-notice">Build requests send source and headers to this server, which keeps accepted snapshots for up to 7 days.</p>
         <div id="diagnostics" aria-live="polite"></div>
       </details>
     </section>
+    <div id="status" role="status" hidden></div>
   </main>
-  <div id="status" role="status" hidden></div>
+  <footer class="site-footer">
+    <span>© 2026 Lord225 and <a href="https://redstonefun.pl/" target="_blank" rel="noopener noreferrer">redstonefun.pl</a></span>
+    <nav aria-label="Project links">
+      <a href="https://github.com/Lord225" target="_blank" rel="noopener noreferrer">Lord225 on GitHub</a>
+      <a href="https://github.com/Lord225/potados-chilled" target="_blank" rel="noopener noreferrer">Source code</a>
+      <a href="https://discord.com/channels/@me" target="_blank" rel="noopener noreferrer">Discord @lord225</a>
+      <a href="https://docs.google.com/spreadsheets/d/1d5wmLZqNlshigEdmU5qGjrjvVv5hAJYeYVR_nKdvDiA/edit?gid=1142964434#gid=1142964434" target="_blank" rel="noopener noreferrer">ISA</a>
+      <a href="./assets/LICENSE.txt" rel="license noopener" target="_blank">Beerware License</a>
+    </nav>
+  </footer>
   <dialog id="project-dialog">
     <form method="dialog" id="project-form">
       <h2>New project</h2>

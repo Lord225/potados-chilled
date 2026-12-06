@@ -4,31 +4,61 @@ COPY potados-online-compiler/package.json potados-online-compiler/package-lock.j
 RUN npm ci
 COPY potados-online-compiler/*.js potados-online-compiler/index.html potados-online-compiler/style.css ./
 COPY potados-online-compiler/assets/ ./assets/
+COPY potados-online-compiler/public/ ./public/
 RUN npm run build
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS toolchain
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl cmake g++ make \
+    && curl -fsSLo /usr/share/keyrings/llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key \
+    && printf '%s\n' 'deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' > /etc/apt/sources.list.d/llvm.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends clang-23 llvm-23-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY llvm/potados-backend/ /src/
+RUN cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR=/usr/lib/llvm-23/lib/cmake/llvm \
+    && cmake --build /build --parallel 2 \
+    && mkdir -p /toolchain/bin /toolchain/lib \
+    && install /build/Potados.so /toolchain/ \
+    && for tool in clang opt llc llvm-link; do install "/usr/lib/llvm-23/bin/$tool" /toolchain/bin/; done \
+    && for library in libLLVM.so.23.1 libclang-cpp.so.23.1; do \
+         install -m 644 "/usr/lib/$(g++ -dumpmachine)/$library" /toolchain/lib/; \
+       done
+
+FROM ubuntu:24.04 AS python-deps
 COPY --from=ghcr.io/astral-sh/uv:0.12.7 /uv /usr/local/bin/uv
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates clang libseccomp2 libedit2 libxml2 libz3-4 \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
-    LLVM_BUILD=/opt/potados-llvm \
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+COPY pyproject.toml uv.lock README.md ./
+COPY asm/ asm/
+RUN uv sync --frozen --no-dev --no-editable --no-install-package pytest \
+    --no-install-package cocotb --no-install-package potados-emulator
+
+FROM ubuntu:24.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libedit2 libffi8 libseccomp2 libstdc++6 libxml2 libz3-4 libzstd1 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+ENV LLVM_BUILD=/opt/potados-llvm \
     LD_LIBRARY_PATH=/opt/potados-llvm/lib \
     POTADOS_MODULE=/opt/potados-llvm/Potados.so \
     PYTHONDONTWRITEBYTECODE=1 \
     POTADOS_HISTORY=/var/lib/potados/history
-COPY build/potados-online-toolchain/ /opt/potados-llvm/
-COPY pyproject.toml uv.lock README.md potados_spec.md ./
-COPY asm/ asm/
-COPY potados-emulator/ potados-emulator/
-RUN uv sync --frozen --no-dev \
-    && /opt/potados-llvm/bin/opt --version
+COPY --from=toolchain /toolchain/ /opt/potados-llvm/
+COPY --from=python-deps /opt/uv-python/ /opt/uv-python/
+COPY --from=python-deps /app/.venv/ /app/.venv/
+COPY potados_spec.md ./
+COPY asm/src/rom.json asm/src/
 COPY llvm/build_toolchain.py llvm/
 COPY llvm/compiler/ llvm/compiler/
 COPY potados-online-compiler/*.py potados-online-compiler/
 COPY --from=frontend /app/build/ potados-online-compiler/build/
-RUN install -d -m 0700 -o 65534 -g 65534 /var/lib/potados/history
+RUN /opt/potados-llvm/bin/opt --version \
+    && /opt/potados-llvm/bin/clang --version \
+    && install -d -m 0700 -o 65534 -g 65534 /var/lib/potados/history
 VOLUME ["/var/lib/potados/history"]
 USER 65534:65534
 EXPOSE 4175

@@ -1,0 +1,35 @@
+services:
+  potados-online-compiler:
+    image: potados-online-compiler:local
+    build:
+      context: .
+      dockerfile: potados-online-compiler/Dockerfile
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 64
+    ports:
+      - "127.0.0.1:${POTADOS_PORT:-4175}:4175"
+    volumes:
+      - history:/var/lib/potados/history
+    logging:
+      driver: local
+      options:
+        max-size: 5m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:4175/', timeout=2).close()"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+volumes:
+  history:
+    name: potados-clang-history

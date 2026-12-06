@@ -125,6 +125,29 @@ def validate(request):
     return files, entry, optimization, mode, runtime
 
 
+def format_diagnostics(output: str, source: Path, files: dict[str, str]) -> str:
+    output = output.replace(f"{source}/", "").replace(f"{INCLUDE}/", "Toolchain/")
+    output = output.removeprefix("compilation failed: ")
+    match = re.fullmatch(r"([^:\n]+):(\d+):(\d+): before: ([^\n]+)", output)
+    if not match:
+        return output
+
+    path, line, column, token = match.groups()
+    message = f"{path}:{line}:{column}: error: unexpected token {token!r}"
+    lines = files.get(path, "").splitlines()
+    line_index = int(line) - 1
+    if not 0 <= line_index < len(lines):
+        return message
+
+    text = lines[line_index]
+    prefix = text[: int(column) - 1]
+    message += f"\n  {text.expandtabs(4)}\n  {' ' * len(prefix.expandtabs(4))}^"
+    fixed_width_type = re.fullmatch(r"\s*(u?int(?:16|32|64)_t)\s+", prefix)
+    if fixed_width_type:
+        message += f"\n  Include <stdint.h> before using {fixed_width_type[1]}."
+    return message
+
+
 def build(request, validated):
     files, entry, optimization, mode, runtime = validated
     result = {
@@ -191,12 +214,7 @@ def build(request, validated):
             output.seek(0)
             diagnostics = output.read(16000).decode(errors="replace").strip()
         if diagnostics:
-            diagnostics = diagnostics.replace(f"{source}/", "").replace(
-                f"{INCLUDE}/", "Toolchain/"
-            )
-            result["diagnostics"].append(
-                diagnostics.removeprefix("compilation failed: ")
-            )
+            result["diagnostics"].append(format_diagnostics(diagnostics, source, files))
         if code:
             if not diagnostics:
                 result["diagnostics"].append(
