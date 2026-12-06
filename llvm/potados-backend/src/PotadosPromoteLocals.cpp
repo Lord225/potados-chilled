@@ -1,10 +1,13 @@
 // Expose private native-word locals to LLVM's ordinary SSA optimizations.
 // Outside this pass, native addresses count cells and cannot be treated as
 // LLVM pointers. Only replace calls when *every* use of the address is known.
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Plugins/PassPlugin.h"
+#include "llvm/Transforms/Scalar/SCCP.h"
+#include "llvm/Transforms/Scalar/SimplifyCFG.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 using namespace llvm;
@@ -16,21 +19,31 @@ bool calls(const CallInst *Call, StringRef Name) {
          Call->getCalledFunction()->getName() == Name;
 }
 
-void exposeLocal(AllocaInst &Slot, SmallVectorImpl<AllocaInst *> &Slots) {
-  auto *Ty = dyn_cast<IntegerType>(Slot.getAllocatedType());
-  if (!Ty || !Slot.isStaticAlloca() || Slot.isArrayAllocation() ||
-      (Ty->getBitWidth() != 16 && Ty->getBitWidth() != 32 &&
-       Ty->getBitWidth() != 64))
-    return;
+unsigned localWords(Type *Ty) {
+  if (auto *Array = dyn_cast<ArrayType>(Ty)) {
+    unsigned ElementWords = localWords(Array->getElementType());
+    if (ElementWords && Array->getNumElements() <= 65536 / ElementWords)
+      return Array->getNumElements() * ElementWords;
+    return 0;
+  }
+  if (Ty->isIntegerTy(16) || Ty->isIntegerTy(32) || Ty->isIntegerTy(64))
+    return Ty->getIntegerBitWidth() / 16;
+  return 0;
+}
 
-  unsigned Words = Ty->getBitWidth() / 16;
+bool exposeLocal(AllocaInst &Slot, SmallVectorImpl<AllocaInst *> &Slots) {
+  unsigned Words = localWords(Slot.getAllocatedType());
+  if (!Words || !Slot.isStaticAlloca() || Slot.isArrayAllocation())
+    return false;
+
   SmallVector<std::pair<Instruction *, unsigned>> Addresses;
   SmallVector<std::pair<CallInst *, unsigned>> Accesses;
   for (User *U : Slot.users()) {
     auto *Address = dyn_cast<CallInst>(U);
     if (!calls(Address, "__potados_address") || Address->arg_size() != 1 ||
-        !Address->getType()->isIntegerTy(16))
-      return;
+        Address->getArgOperand(0) != &Slot ||
+        !Address->getType()->isIntegerTy(16) || Address->hasOperandBundles())
+      return false;
     Addresses.emplace_back(Address, 0);
   }
   for (size_t I = 0; I < Addresses.size(); ++I) {
@@ -40,45 +53,49 @@ void exposeLocal(AllocaInst &Slot, SmallVectorImpl<AllocaInst *> &Slots) {
           Add && Add->getOpcode() == Instruction::Add) {
         auto *Offset = dyn_cast<ConstantInt>(Add->getOperand(1 - U.getOperandNo()));
         if (!Offset || Offset->getZExtValue() >= Words - Word)
-          return;
+          return false;
         Addresses.emplace_back(Add, Word + Offset->getZExtValue());
         continue;
       }
 
       auto *Access = dyn_cast<CallInst>(U.getUser());
       // An address stored as the value, even to its own slot, escapes.
-      if (!Access || !Access->isArgOperand(&U) ||
+      if (!Access || Access->hasOperandBundles() || !Access->isArgOperand(&U) ||
           Access->getArgOperandNo(&U) != 0)
-        return;
+        return false;
       bool Load = calls(Access, "__potados_load_word") &&
                   Access->arg_size() == 1 && Access->getType()->isIntegerTy(16);
       bool Store = calls(Access, "__potados_store_word") &&
                    Access->arg_size() == 2 && Access->getType()->isVoidTy() &&
                    Access->getArgOperand(1)->getType()->isIntegerTy(16);
       if (!Load && !Store)
-        return;
+        return false;
       Accesses.emplace_back(Access, Word);
     }
   }
 
   IRBuilder<> Entry(&Slot);
-  SmallVector<AllocaInst *, 4> Cells;
-  for (unsigned I = 0; I < Words; ++I)
-    Cells.push_back(Words == 1 ? &Slot : Entry.CreateAlloca(
-        Entry.getInt16Ty(), nullptr, Slot.getName() + ".word" + Twine(I)));
+  bool Scalar = Slot.getAllocatedType()->isIntegerTy(16);
+  SmallDenseMap<unsigned, AllocaInst *, 4> Cells;
   for (auto [Access, Word] : Accesses) {
+    auto [It, Inserted] = Cells.try_emplace(Word, nullptr);
+    if (Inserted) {
+      It->second = Scalar ? &Slot : Entry.CreateAlloca(
+          Entry.getInt16Ty(), nullptr, Slot.getName() + ".word" + Twine(Word));
+      Slots.push_back(It->second);
+    }
     IRBuilder<> B(Access);
     if (Access->getType()->isVoidTy())
-      B.CreateStore(Access->getArgOperand(1), Cells[Word]);
+      B.CreateStore(Access->getArgOperand(1), It->second);
     else
-      Access->replaceAllUsesWith(B.CreateLoad(B.getInt16Ty(), Cells[Word]));
+      Access->replaceAllUsesWith(B.CreateLoad(B.getInt16Ty(), It->second));
     Access->eraseFromParent();
   }
   for (auto [Address, Word] : llvm::reverse(Addresses))
     Address->eraseFromParent();
-  if (Words != 1)
+  if (!Scalar || Cells.empty())
     Slot.eraseFromParent();
-  Slots.append(Cells.begin(), Cells.end());
+  return true;
 }
 
 struct PromoteLocals : PassInfoMixin<PromoteLocals> {
@@ -90,12 +107,12 @@ struct PromoteLocals : PassInfoMixin<PromoteLocals> {
     for (Instruction &I : F.getEntryBlock())
       if (auto *Slot = dyn_cast<AllocaInst>(&I))
         Candidates.push_back(Slot);
+    bool Changed = false;
     for (AllocaInst *Slot : Candidates)
-      exposeLocal(*Slot, Slots);
-    if (Slots.empty())
-      return PreservedAnalyses::all();
-    PromoteMemToReg(Slots, AM.getResult<DominatorTreeAnalysis>(F));
-    return PreservedAnalyses::none();
+      Changed |= exposeLocal(*Slot, Slots);
+    if (!Slots.empty())
+      PromoteMemToReg(Slots, AM.getResult<DominatorTreeAnalysis>(F));
+    return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };
 } // namespace
@@ -107,6 +124,19 @@ extern "C" LLVM_EXTERNAL_VISIBILITY PassPluginLibraryInfo llvmGetPassPluginInfo(
                 [](ModulePassManager &MPM, OptimizationLevel Level) {
                   if (Level != OptimizationLevel::O0)
                     MPM.addPass(createModuleToFunctionPassAdaptor(PromoteLocals()));
+                });
+            PB.registerOptimizerLastEPCallback(
+                [](ModulePassManager &MPM, OptimizationLevel Level,
+                   ThinOrFullLTOPhase) {
+                  if (Level == OptimizationLevel::O0)
+                    return;
+                  // Unrolling can turn every access to a local array into a
+                  // constant offset. Promote those cells and fold the result.
+                  FunctionPassManager FPM;
+                  FPM.addPass(PromoteLocals());
+                  FPM.addPass(SCCPPass());
+                  FPM.addPass(SimplifyCFGPass());
+                  MPM.addPass(createModuleToFunctionPassAdaptor(std::move(FPM)));
                 });
           }};
 }

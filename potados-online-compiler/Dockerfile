@@ -39,7 +39,7 @@ RUN uv sync --frozen --no-dev --no-editable --no-install-package pytest \
 
 FROM ubuntu:24.04
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libedit2 libffi8 libseccomp2 libstdc++6 libxml2 libz3-4 libzstd1 zlib1g \
+    && apt-get install -y --no-install-recommends ca-certificates libedit2 libffi8 libseccomp2 libstdc++6 libxml2 libz3-4 libzstd1 zlib1g \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV LLVM_BUILD=/opt/potados-llvm \

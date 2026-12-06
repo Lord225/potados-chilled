@@ -16,6 +16,9 @@ services:
     mem_limit: 1536m
     cpus: 2
     pids_limit: 64
+    environment:
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-true}
+      POTADOS_REDSTONEFUN_LOGIN_URL: ${POTADOS_REDSTONEFUN_LOGIN_URL:-https://redstonefun.pl/login}
     ports:
       - "127.0.0.1:${POTADOS_PORT:-4175}:4175"
     volumes:

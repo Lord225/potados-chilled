@@ -23,7 +23,26 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .primary { background: var(--accent); border-color: var(--accent); color: #1d2021; font-weight: 700; }
 .primary:hover:not(:disabled) { background: #f2e5bc; }
 kbd { font: 10px ui-monospace, monospace; margin-left: 6px; opacity: .75; }
-#projects { max-width: 190px; }
+.toolbar-menus { display: flex; gap: 2px; }
+.toolbar-menu { position: relative; }
+.toolbar-menu > summary { list-style: none; padding: 6px 10px; border-radius: 6px; color: var(--text); font-size: inherit; }
+.toolbar-menu > summary::-webkit-details-marker { display: none; }
+.toolbar-menu > summary:hover, .toolbar-menu[open] > summary { background: #3c3836; }
+.toolbar-menu-panel {
+  position: absolute;
+  z-index: 20;
+  inset: calc(100% + 4px) auto auto 0;
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px #0006;
+}
+.toolbar-menu-panel > button { border: 0; background: transparent; text-align: left; }
+.toolbar-menu-panel label { display: grid; gap: 5px; padding: 6px 10px; }
+#projects { width: 170px; }
 main { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(150px, 225px) minmax(0, 1fr); }
 aside { position: relative; isolation: isolate; padding: 8px; overflow: auto; background: var(--panel); border-right: 1px solid var(--border); }
 aside::before {
@@ -62,8 +81,9 @@ summary { color: var(--muted); padding: 8px; font-size: 12px; user-select: none;
 .tab.active { background: var(--editor); border-top-color: var(--accent); }
 .tab button { border: 0; background: transparent; border-radius: 0; }
 .tab .close { color: var(--muted); padding-left: 4px; }
-.editor-surface { min-height: 0; }
-#editor-groups { position: relative; display: flex; min-height: 0; }
+.editor-surface { min-width: 0; min-height: 0; overflow: hidden; }
+#editor-groups { position: relative; display: flex; min-width: 0; min-height: 0; }
+#editor-groups[data-file-drag] .editor-surface { pointer-events: none; }
 #editor-groups[data-drop-side]::after {
   content: "";
   position: absolute;
@@ -74,7 +94,7 @@ summary { color: var(--muted); padding: 8px; font-size: 12px; user-select: none;
   pointer-events: none;
 }
 #editor-groups[data-drop-side="right"]::after { inset-inline: 50% 0; }
-.editor-group { flex: 1; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.editor-group { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .editor-group[hidden] { display: none; }
 #side-group { border-left: 1px solid var(--border); }
 #output { background: var(--panel); border-top: 1px solid var(--border); }
@@ -97,8 +117,6 @@ summary { color: var(--muted); padding: 8px; font-size: 12px; user-select: none;
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .site-footer a { color: inherit; text-underline-offset: 3px; }
 .site-footer a:hover, .site-footer a:focus-visible { color: var(--accent); }
-.project-picker { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-.project-picker select { color: var(--text); font-size: 14px; }
 .tree-folder > button { display: flex; gap: 6px; align-items: center; width: 100%; padding: 4px 5px; background: transparent; border: 0; text-align: left; }
 .folder-chevron {
   display: grid;
@@ -122,6 +140,16 @@ summary { color: var(--muted); padding: 8px; font-size: 12px; user-select: none;
 #tree > .tree-folder > button { font-weight: 650; }
 #tree .file-row button { padding-block: 4px; }
 #tree .filename { padding-left: 5px; }
+#file-form { padding: 1px 5px; }
+#file-form .file-icon { flex: 0 0 23px; }
+#file-name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: var(--editor);
+}
+#file-name:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
 dialog { width: min(390px, calc(100vw - 24px)); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); padding: 20px; }
 dialog::backdrop { background: #1d2021cc; }
 dialog h2 { font-size: 17px; margin: 0 0 16px; }
@@ -131,6 +159,9 @@ dialog label { display: grid; gap: 5px; margin: 12px 0; }
   main { grid-template-columns: 134px minmax(0, 1fr); }
   .toolbar { padding: 8px; }
   kbd { display: none; }
+}
+@media (max-width: 380px) {
+  .brand { flex-basis: 100%; }
 }
 
 dialog label.checkbox { display: flex; align-items: center; gap: 8px; }

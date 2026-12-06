@@ -251,3 +251,34 @@ def test_binary16_arithmetic_and_conversions(compile_program, tmp_path):
     """, tmp_path, opt="O3")
     opcodes = {entry.source.split()[0].upper() for entry in assemble_file(asm).listing}
     assert {"ITOF", "FSUB", "FDIV", "FTOI", "FTOU"} <= opcodes
+
+
+@pytest.mark.parametrize("opt", ["O2", "O3"])
+def test_constant_bubble_sort_eliminates_stack_accesses(
+    compile_program: Callable[..., Path], tmp_path: Path, opt: str
+) -> None:
+    output = compile_program("""
+        #include <stdint.h>
+
+        int main(void) {
+            int16_t values[] = {7, 3, 5, 1, 9, 2};
+            for (int end = 5; end > 0; --end) {
+                for (int i = 0; i < end; ++i) {
+                    if (values[i] > values[i + 1]) {
+                        int16_t temporary = values[i];
+                        values[i] = values[i + 1];
+                        values[i + 1] = temporary;
+                    }
+                }
+            }
+            return values[0];
+        }
+    """, tmp_path, opt=opt)
+    ir = output.with_suffix(".optimized.ll").read_text()
+    assert "ret i16 1" in ir
+    assembly = output.read_text()
+    main = assembly.split("\nmain:\n", 1)[1].split("\n__potados_init:", 1)[0]
+    assert [line.strip() for line in main.splitlines() if line.startswith("\t")] == [
+        "LI R2, 1",
+        "JMPR R7",
+    ]

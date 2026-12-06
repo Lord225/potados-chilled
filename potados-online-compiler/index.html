@@ -8,15 +8,31 @@
 <body>
   <header class="toolbar">
     <strong class="brand"><span aria-hidden="true">🐱</span> potaDOS clang</strong>
-    <label class="project-picker">Project <select id="projects"></select></label>
-    <button id="new-project">New project</button>
+    <nav class="toolbar-menus" aria-label="Editor commands">
+      <details class="toolbar-menu">
+        <summary>Project</summary>
+        <div class="toolbar-menu-panel">
+          <label>Open project <select id="projects"></select></label>
+          <button id="new-project">New project</button>
+          <button id="manage-projects">Manage projects</button>
+        </div>
+      </details>
+      <details class="toolbar-menu" id="file-menu">
+        <summary>File</summary>
+        <div class="toolbar-menu-panel">
+          <button id="menu-new-file">New file</button>
+          <button id="menu-rename-file">Rename current file</button>
+          <button id="menu-delete-file">Delete current file</button>
+        </div>
+      </details>
+    </nav>
     <div class="grow"></div>
     <button id="settings">Build settings</button>
-    <button id="build" class="primary">Build <kbd>Ctrl+Enter</kbd></button>
+    <button id="build" class="primary"><span id="build-label">Build</span> <kbd>Ctrl+Enter</kbd></button>
   </header>
   <main>
     <aside aria-label="Explorer">
-      <div class="section-heading">Explorer <button id="new-file" title="New header" aria-label="New header"></button></div>
+      <div class="section-heading">Explorer <button id="new-file" title="New file" aria-label="New file"></button></div>
       <div id="tree"></div>
     </aside>
     <section class="workspace" aria-label="Workspace">
@@ -38,6 +54,7 @@
     <div id="status" role="status" hidden></div>
   </main>
   <footer class="site-footer">
+    <span>This web IDE is a toy. For the real thing, <a href="https://github.com/Lord225/potados-chilled/blob/master/llvm/README.md#build-and-run" target="_blank" rel="noopener noreferrer">build the toolchain from source</a>.</span>
     <span>© 2026 Lord225 and <a href="https://redstonefun.pl/" target="_blank" rel="noopener noreferrer">redstonefun.pl</a></span>
     <nav aria-label="Project links">
       <a href="https://github.com/Lord225" target="_blank" rel="noopener noreferrer">Lord225 on GitHub</a>
@@ -51,22 +68,27 @@
     <form method="dialog" id="project-form">
       <h2>New project</h2>
       <label>Name <input id="project-name" required maxlength="60" placeholder="My Potados project"></label>
-      <label>Template <select id="template"><option value="bubble">Bubble Sort in C</option><option value="empty">Empty Main</option></select></label>
+      <label>Template <select id="template"><option value="hybrid">Hybrid Sort in C</option><option value="empty">Empty Main</option></select></label>
       <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="create">Create</button></div>
     </form>
   </dialog>
-  <dialog id="file-dialog">
-    <form method="dialog" id="file-form">
-      <h2 id="file-title">New header</h2>
-      <label>Project path <input id="file-name" required maxlength="160" placeholder="include/sort.h"></label>
-      <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save">Save</button></div>
+  <dialog id="manage-projects-dialog" aria-labelledby="manage-projects-title">
+    <form method="dialog" id="manage-projects-form">
+      <h2 id="manage-projects-title">Manage projects</h2>
+      <label>Saved project <select id="managed-project"></select></label>
+      <label>Name <input id="managed-project-name" required maxlength="60"></label>
+      <div class="dialog-actions">
+        <button type="button" id="delete-project">Delete project</button>
+        <button type="button" id="cancel-manage-projects">Cancel</button>
+        <button class="primary" type="submit">Rename</button>
+      </div>
     </form>
   </dialog>
   <dialog id="settings-dialog">
     <form method="dialog">
       <h2>Build settings</h2>
       <label>Optimization <select id="optimization"><option>O0</option><option>O1</option><option>O2</option><option>O3</option><option>Os</option><option>Oz</option></select></label>
-      <label>Outputs <select id="mode"><option value="schematic">Assembly + schematic</option><option value="asm">Assembly only</option></select></label>
+      <label>ROM schematic <select id="mode"><option value="schematic">Include schematic</option><option value="asm">Skip schematic</option></select></label>
       <label class="checkbox"><input id="runtime" type="checkbox"> Link standard runtime</label>
       <div class="dialog-actions"><button value="cancel">Cancel</button><button class="primary" value="save">Save</button></div>
     </form>

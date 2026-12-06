@@ -95,15 +95,17 @@ const sideGroup = { pane: sideEditor, tabs: 'side-tabs', open: 'sideOpen', activ
 const editorGroups = el('editor-groups');
 let editor = primaryEditor;
 for (const pane of [primaryEditor, sideEditor]) {
-  pane.onDidFocusEditorText(() => { editor = pane; });
+  pane.onDidFocusEditorText(() => {
+    editor = pane;
+    if (workspace) renderBuildAction(activeProject());
+  });
 }
 const models = new Map();
 const viewStates = new Map();
-const building = new Set();
+const building = new Map();
 let toolchain = {};
 let db;
 let workspace;
-let renameFrom;
 let draggedFile;
 
 function newProject(name, template) {
@@ -120,11 +122,26 @@ function status(message) {
 }
 
 function persist() {
-  saveWorkspace(db, workspace).catch((error) => status('Autosave failed · ' + error.message));
+  return saveWorkspace(db, workspace).catch((error) => status('Autosave failed · ' + error.message));
 }
 
 function activeProject() {
   return workspace.projects.find(({ id }) => id === workspace.active);
+}
+
+function currentPath(project, pane = editor) {
+  return pane === sideEditor ? project.side : project.active;
+}
+
+function isSource(path) {
+  return path?.endsWith('.c') || path?.endsWith('.asm');
+}
+
+function buildEntry(project, pane = editor) {
+  const path = currentPath(project, pane);
+  if (isSource(path) && Object.hasOwn(project.files, path)) return path;
+  if (isSource(project.entry) && Object.hasOwn(project.files, project.entry)) return project.entry;
+  return Object.keys(project.files).find(isSource);
 }
 
 function button(label, action, className = '') {
@@ -141,10 +158,11 @@ function currentResult(project) {
 
 function getModel(project, path) {
   const entry = contentFor(project, path);
-  if (!entry || path.endsWith('.schem')) return null;
+  if (!entry || (!entry.editable && path.endsWith('.schem'))) return null;
   const key = modelKey(project, path);
   if (models.has(key)) return models.get(key);
-  const language = path.endsWith('.asm') ? 'potados-asm' : path.endsWith('.md') ? 'markdown' : 'cpp';
+  const language = path.endsWith('.asm') ? 'potados-asm' : path.endsWith('.md') ? 'markdown'
+    : /\.(c|h)$/.test(path) ? 'cpp' : 'plaintext';
   const model = monaco.editor.createModel(entry.text, language, monaco.Uri.file('/' + key));
   models.set(key, model);
   if (entry.editable) {
@@ -175,7 +193,7 @@ function showProject(project) {
   mountFile(project, primaryEditor, project.active);
   mountFile(project, sideEditor, project.side);
   render();
-  persist();
+  return persist();
 }
 
 function selectFile(path, focus = true, pane = editor) {
@@ -183,9 +201,9 @@ function selectFile(path, focus = true, pane = editor) {
   const group = pane === sideEditor ? sideGroup : primaryGroup;
   project[group.active] = path;
   if (path && !project[group.open].includes(path)) project[group.open].push(path);
+  if (focus && path) editor = pane;
   showProject(project);
   if (focus && path) {
-    editor = pane;
     pane.focus();
   }
 }
@@ -200,6 +218,7 @@ function closeTab(project, group, path) {
 
 function clearFileDrag() {
   draggedFile = null;
+  delete editorGroups.dataset.fileDrag;
   delete editorGroups.dataset.dropSide;
 }
 
@@ -207,6 +226,7 @@ function makeFileDraggable(element, project, path, group = null) {
   element.draggable = true;
   element.ondragstart = (event) => {
     draggedFile = { project, path, group };
+    editorGroups.dataset.fileDrag = '';
     event.dataTransfer.effectAllowed = group ? 'move' : 'copy';
     event.dataTransfer.setData('application/x-potados-file', path);
   };
@@ -219,14 +239,16 @@ function fileDropGroup(event) {
   return event.clientX >= bounds.left + bounds.width / 2 ? sideGroup : primaryGroup;
 }
 
-editorGroups.addEventListener('dragover', (event) => {
+function previewFileDrop(event) {
   const group = fileDropGroup(event);
   if (!group) return;
   event.preventDefault();
   event.stopPropagation();
   event.dataTransfer.dropEffect = draggedFile.group ? 'move' : 'copy';
   editorGroups.dataset.dropSide = group === sideGroup ? 'right' : 'left';
-}, true);
+}
+editorGroups.addEventListener('dragenter', previewFileDrop, true);
+editorGroups.addEventListener('dragover', previewFileDrop, true);
 editorGroups.addEventListener('dragleave', (event) => {
   if (!editorGroups.contains(event.relatedTarget)) delete editorGroups.dataset.dropSide;
 });
@@ -243,6 +265,7 @@ editorGroups.addEventListener('drop', (event) => {
 }, true);
 
 function contentFor(project, path) {
+  if (!path) return null;
   if (Object.hasOwn(project.files, path)) return { text: project.files[path], editable: true };
   const assets = project.result?.artifacts ?? {};
   if (Object.hasOwn(assets, path)) return { text: assets[path], editable: false };
@@ -292,9 +315,10 @@ function invalidate(project) {
 }
 
 function download(path, data) {
-  const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+  const schematic = path.endsWith('.schem');
+  const bytes = schematic ? Uint8Array.from(atob(data), (character) => character.charCodeAt(0)) : data;
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+  link.href = URL.createObjectURL(new Blob([bytes], { type: schematic ? 'application/octet-stream' : 'text/plain' }));
   link.download = path.split('/').at(-1);
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -315,8 +339,10 @@ function row(container, path, action, icon, active = false) {
   return item;
 }
 
-function renderTree(project) {
+function renderTree(project, draft = el('file-form')) {
   const tree = el('tree');
+  if (draft?.dataset.project !== project.id) draft = null;
+  const focusedDraft = draft?.contains(document.activeElement);
   tree.replaceChildren();
   const files = Object.keys(project.files);
   const artifacts = project.result?.artifacts ?? {};
@@ -357,8 +383,13 @@ function renderTree(project) {
     for (const [label, branch] of [...node.folders].sort(([a], [b]) => a.localeCompare(b))) {
       folder(children, label, key ? key + '/' + label : label, branch);
     }
+    if (draft && !key && !draft.dataset.from) children.append(draft);
     for (const path of node.files) {
-      if (path.endsWith('.schem')) {
+      if (draft?.dataset.from === path) {
+        children.append(draft);
+        continue;
+      }
+      if (Object.hasOwn(artifacts, path) && path.endsWith('.schem')) {
         const control = row(children, path, () => download(path, artifacts[path]), '↓').querySelector('button');
         control.disabled = !currentResult(project);
         control.title = 'Download schematic';
@@ -368,25 +399,22 @@ function renderTree(project) {
       const icon = path.endsWith('.c') ? 'C' : path.endsWith('.h') ? 'H' : path.endsWith('.asm') ? '≡' : '▤';
       const item = row(children, path, () => selectFile(path), icon, [project.active, project.side].includes(path));
       makeFileDraggable(item.querySelector('.filename'), project, path);
+      if (Object.hasOwn(artifacts, path) && path.endsWith('.hex')) {
+        const save = button('↓', () => download(path, artifacts[path]));
+        save.disabled = !currentResult(project);
+        save.title = 'Download ROM hex';
+        save.setAttribute('aria-label', 'Download ROM hex');
+        item.append(save);
+      }
       if (!Object.hasOwn(project.files, path)) continue;
       const controls = document.createElement('div');
       controls.className = 'file-controls';
-      const rename = button('✎', () => openFileDialog(path));
+      const rename = button('✎', () => openFileInput(path));
       rename.setAttribute('aria-label', 'Rename ' + path);
       controls.append(rename);
-      if (path !== project.entry) {
-        const remove = button('×', () => {
-          if (!confirm('Delete ' + path + '?')) return;
-          delete project.files[path];
-          disposeModel(project, path);
-          closeTab(project, primaryGroup, path);
-          closeTab(project, sideGroup, path);
-          invalidate(project);
-          showProject(project);
-        });
-        remove.setAttribute('aria-label', 'Delete ' + path);
-        controls.append(remove);
-      }
+      const remove = button('×', () => deleteFile(project, path));
+      remove.setAttribute('aria-label', 'Delete ' + path);
+      controls.append(remove);
       item.append(controls);
     }
     group.append(toggle, children);
@@ -394,6 +422,15 @@ function renderTree(project) {
   }
 
   folder(tree, project.name, '', root);
+  if (focusedDraft) el('file-name').focus({ preventScroll: true });
+}
+
+function renderBuildAction(project) {
+  const entry = building.get(project.id) ?? buildEntry(project);
+  const action = entry?.endsWith('.asm') ? 'Assemble' : 'Build';
+  el('build-label').textContent = action;
+  el('build').disabled = building.has(project.id) || !entry;
+  el('build').title = entry ? action + ' ' + entry : 'Open a C or assembly file to build.';
 }
 
 function renderOutput(project) {
@@ -401,18 +438,20 @@ function renderOutput(project) {
   const stale = result && !currentResult(project);
   const output = el('diagnostics');
   output.replaceChildren();
-  const pending = building.has(project.id);
-  el('build').disabled = pending;
+  const pending = building.get(project.id);
+  renderBuildAction(project);
   el('rom').textContent = result?.rom
     ? result.rom.words + ' / ' + result.rom.capacity.toLocaleString('en-US') + ' ROM words'
     : '';
   if (stale) el('rom').textContent += ' · Out of date';
   if (pending) {
-    output.textContent = 'Building…';
+    output.textContent = (pending.endsWith('.asm') ? 'Assembling ' : 'Building ') + pending + '…';
   } else if (!result) {
-    output.textContent = 'Build the project to generate output.';
+    output.textContent = 'Build a .c file or assemble an .asm file to generate output.';
   } else {
-    const heading = { ok: 'Build complete.', partial: 'Assembly generated. Schematic export failed.', error: 'Build failed.' };
+    const heading = result.entry?.endsWith('.asm')
+      ? { ok: 'Assembly complete.', partial: 'ROM hex generated. Schematic export failed.', error: 'Assembly failed.' }
+      : { ok: 'Build complete.', partial: 'Assembly generated. Schematic export failed.', error: 'Build failed.' };
     const summary = document.createElement('strong');
     summary.textContent = (stale ? 'Previous build · ' : '') + heading[result.status];
     output.append(summary, '\n');
@@ -431,6 +470,12 @@ function renderOutput(project) {
         }
       }
     }
+    if (result.loginRequired) {
+      const login = document.createElement('a');
+      login.href = 'https://redstonefun.pl/login?next=/potados/';
+      login.textContent = 'Sign in to RedstoneFUN';
+      output.append(login, '\n');
+    }
     if (result.buildId) {
       const buildId = document.createElement('div');
       buildId.className = 'build-id';
@@ -440,12 +485,130 @@ function renderOutput(project) {
   }
 }
 
-function openFileDialog(from) {
-  renameFrom = from;
-  el('file-title').textContent = from ? 'Rename file' : 'New header';
-  el('file-name').value = from ?? '';
-  el('file-name').setCustomValidity('');
-  el('file-dialog').showModal();
+function openFileInput(from) {
+  const project = activeProject();
+  function reveal(path) {
+    const parts = path.split('/');
+    for (let index = 0; index < parts.length; index++) {
+      project.folders[parts.slice(0, index).join('/')] = true;
+    }
+  }
+
+  const form = document.createElement('form');
+  form.id = 'file-form';
+  form.className = 'file-row';
+  form.dataset.project = project.id;
+  if (from) form.dataset.from = from;
+
+  const icon = document.createElement('span');
+  icon.className = 'file-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = '▤';
+  const field = document.createElement('input');
+  field.id = 'file-name';
+  field.setAttribute('aria-label', from ? 'Rename ' + from : 'New file path');
+  field.required = true;
+  field.maxLength = 160;
+  field.spellcheck = false;
+  field.value = from ?? '';
+  field.oninput = () => field.setCustomValidity('');
+  field.onkeydown = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    form.remove();
+    renderTree(project);
+    el('new-file').focus();
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const path = field.value.trim();
+    const parts = path.split('/');
+    const valid = path.length <= 160 &&
+      !['build', 'toolchain'].includes(parts[0].toLowerCase()) && parts.every((part) => /^[\w][\w.-]*$/.test(part));
+    const collision = Object.keys(project.files).some((file) => file !== from &&
+      (file === path || file.startsWith(path + '/') || path.startsWith(file + '/')));
+    if (!valid || collision) {
+      field.setCustomValidity('Choose a unique project-relative path.');
+      field.reportValidity();
+      return;
+    }
+
+    form.remove();
+    if (path === from) {
+      renderTree(project);
+      editor.focus();
+      return;
+    }
+    project.files[path] = from ? project.files[from] : '';
+    if (from) {
+      delete project.files[from];
+      disposeModel(project, from);
+      project.open = project.open.map((item) => item === from ? path : item);
+      project.sideOpen = project.sideOpen.map((item) => item === from ? path : item);
+      if (project.entry === from) project.entry = isSource(path) ? path : null;
+      if (project.active === from) project.active = path;
+      if (project.side === from) project.side = path;
+    }
+    reveal(path);
+    invalidate(project);
+    selectFile(path);
+  };
+  form.append(icon, field);
+  reveal(from ?? '');
+  renderTree(project, form);
+  field.focus();
+  if (from) {
+    const start = from.lastIndexOf('/') + 1;
+    const dot = from.lastIndexOf('.');
+    field.setSelectionRange(start, dot > start ? dot : from.length);
+  }
+}
+
+function deleteFile(project, path) {
+  if (!confirm('Delete ' + path + '?')) return;
+  delete project.files[path];
+  if (project.entry === path) project.entry = null;
+  disposeModel(project, path);
+  closeTab(project, primaryGroup, path);
+  closeTab(project, sideGroup, path);
+  invalidate(project);
+  showProject(project);
+}
+
+function setupToolbarMenus() {
+  const menus = document.querySelectorAll('.toolbar-menu');
+  for (const menu of menus) {
+    const summary = menu.querySelector('summary');
+    menu.addEventListener('click', (event) => {
+      if (!event.target.closest('button')) return;
+      menu.open = false;
+      summary.focus();
+    }, true);
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      event.preventDefault();
+      menu.open = false;
+      summary.focus();
+    });
+  }
+  document.addEventListener('click', (event) => {
+    for (const menu of menus) {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    }
+  }, true);
+
+  const fileMenu = el('file-menu');
+  fileMenu.querySelector('summary').onclick = () => {
+    if (fileMenu.open || !workspace) return;
+    const project = activeProject();
+    const path = currentPath(project);
+    const editable = Object.hasOwn(project.files, path);
+    el('menu-rename-file').disabled = !editable;
+    el('menu-delete-file').disabled = !editable;
+  };
+  el('menu-new-file').onclick = () => openFileInput(null);
+  el('menu-rename-file').onclick = () => openFileInput(currentPath(activeProject()));
+  el('menu-delete-file').onclick = () => deleteFile(activeProject(), currentPath(activeProject()));
 }
 
 function render() {
@@ -476,6 +639,67 @@ function render() {
   renderOutput(project);
 }
 
+function manageProjects() {
+  const dialog = el('manage-projects-dialog');
+  const picker = el('managed-project');
+  const name = el('managed-project-name');
+  const form = el('manage-projects-form');
+  const selectedProject = () => workspace.projects.find(({ id }) => id === picker.value);
+
+  picker.onchange = () => {
+    name.value = selectedProject().name;
+    name.setCustomValidity('');
+  };
+  name.oninput = () => name.setCustomValidity('');
+  el('cancel-manage-projects').onclick = () => dialog.close();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const newName = name.value.trim();
+    if (!newName) {
+      name.setCustomValidity('Enter a project name.');
+      name.reportValidity();
+      return;
+    }
+    form.inert = true;
+    selectedProject().name = newName;
+    render();
+    await persist();
+    form.inert = false;
+    dialog.close();
+  };
+  el('delete-project').onclick = async () => {
+    const project = selectedProject();
+    const isLastProject = workspace.projects.length === 1;
+    const replacement = isLastProject ? '\nA fresh Hybrid Sort project will open.' : '';
+    if (!confirm(`Delete “${project.name}” and its local files?${replacement}`)) return;
+
+    form.inert = true;
+    const index = workspace.projects.indexOf(project);
+    workspace.projects.splice(index, 1);
+    const prefix = project.id + '/';
+    for (const key of models.keys()) {
+      if (key.startsWith(prefix)) disposeModel(project, key.slice(prefix.length));
+    }
+
+    if (workspace.active === project.id) {
+      if (isLastProject) workspace.projects.push(newProject('Hybrid Sort', 'hybrid'));
+      const next = workspace.projects[index] ?? workspace.projects.at(-1);
+      workspace.active = next.id;
+      editor = primaryEditor;
+      await showProject(next);
+    } else {
+      render();
+      await persist();
+    }
+    form.inert = false;
+    dialog.close();
+  };
+  picker.replaceChildren(...workspace.projects.map(({ id, name }) => new Option(name, id)));
+  picker.value = workspace.active;
+  picker.onchange();
+  dialog.showModal();
+}
+
 function settings() {
   if (!workspace || el('settings-dialog').open) return;
   const project = activeProject();
@@ -486,12 +710,16 @@ function settings() {
   el('settings-dialog').showModal();
 }
 
-async function buildProject() {
+async function buildProject(pane = editor) {
   if (!workspace) return;
   const project = activeProject();
   if (building.has(project.id)) return;
-  const { files, revision, entry, optimization, mode, runtime } = project;
-  building.add(project.id);
+  const entry = buildEntry(project, pane);
+  if (!entry) return;
+  const { revision, optimization, mode, runtime } = project;
+  const files = entry.endsWith('.asm') ? { [entry]: project.files[entry] } : project.files;
+  project.entry = entry;
+  building.set(project.id, entry);
   el('output').open = true;
   renderOutput(project);
   let result;
@@ -500,18 +728,32 @@ async function buildProject() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files, revision, entry, optimization, mode, runtime }),
+      signal: AbortSignal.timeout(35_000),
     });
-    result = await response.json();
     if (!response.ok) {
-      result = { revision, status: 'error', diagnostics: [result.error], artifacts: {}, buildId: result.buildId };
+      const error = await response.json().catch(() => ({}));
+      result = {
+        revision,
+        status: 'error',
+        diagnostics: [error.error ?? `The build server returned HTTP ${response.status}.`],
+        artifacts: {},
+        buildId: error.buildId,
+        loginRequired: response.status === 401,
+      };
+    } else {
+      result = await response.json();
     }
   } catch (error) {
-    result = { revision, status: 'error', diagnostics: [error.message], artifacts: {} };
+    const message = error.name === 'TimeoutError'
+      ? 'The build server took too long to respond.'
+      : 'The build server is unavailable. Try again shortly.';
+    result = { revision, status: 'error', diagnostics: [message], artifacts: {} };
   } finally {
     building.delete(project.id);
   }
+  if (!workspace.projects.includes(project)) return;
   for (const path of Object.keys(project.result?.artifacts ?? {})) disposeModel(project, path);
-  project.result = result;
+  project.result = { ...result, entry };
   restoreGroupTabs(project);
   if (project === activeProject()) showProject(project);
   else persist();
@@ -530,7 +772,7 @@ monaco.languages.registerLinkProvider('cpp', {
         const url = new URL(match[2], base.toString());
         return url.pathname.startsWith('/project/') ? url.pathname.slice(9) : null;
       };
-      const entryRelative = resolveFrom(project.entry);
+      const entryRelative = project.entry?.endsWith('.c') ? resolveFrom(project.entry) : null;
       const builtin = 'Toolchain/' + match[2];
       const candidates = match[1] === '"'
         ? [resolveFrom(relative ?? project.entry), builtin, entryRelative]
@@ -590,9 +832,15 @@ primaryEditor.addAction({
 for (const pane of [primaryEditor, sideEditor]) {
   pane.addAction({
     id: 'potados.build',
-    label: 'Potados: Build Project',
+    label: 'Potados: Build or Assemble',
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
-    run: buildProject,
+    run: () => buildProject(pane),
+  });
+  pane.addAction({
+    id: 'potados.assemble',
+    label: 'Potados: Assemble This File',
+    precondition: 'editorLangId == potados-asm && !editorReadonly',
+    run: () => buildProject(pane),
   });
   pane.addAction({ id: 'potados.settings', label: 'Potados: Build Settings', run: settings });
 }
@@ -601,22 +849,26 @@ async function initialize() {
   db = await openWorkspace();
   workspace = await loadWorkspace(db);
   if (!workspace) {
-    const project = newProject('Bubble Sort', 'bubble');
+    const project = newProject('Hybrid Sort', 'hybrid');
     workspace = { active: project.id, projects: [project] };
   }
   try {
-    const response = await fetch('./api/toolchain');
+    const response = await fetch('./api/toolchain', { signal: AbortSignal.timeout(3_000) });
     if (!response.ok) throw new Error('Toolchain files unavailable');
     toolchain = await response.json();
-  } catch (error) {
-    status(error.message);
+  } catch {
+    status('Toolchain files unavailable.');
   }
 
   el('projects').onchange = (event) => {
+    const menu = event.target.closest('details');
+    menu.open = false;
+    menu.querySelector('summary').focus();
     workspace.active = event.target.value;
     editor = primaryEditor;
     showProject(activeProject());
   };
+  el('manage-projects').onclick = manageProjects;
   el('new-project').onclick = () => {
     el('project-form').reset();
     el('project-dialog').returnValue = '';
@@ -630,38 +882,7 @@ async function initialize() {
     editor = primaryEditor;
     showProject(project);
   };
-  el('new-file').onclick = () => openFileDialog(null);
-  el('file-name').oninput = (event) => event.target.setCustomValidity('');
-  el('file-form').onsubmit = (event) => {
-    if (event.submitter.value !== 'save') return;
-    const field = el('file-name');
-    const path = field.value.trim();
-    const project = activeProject();
-    const extension = renameFrom === project.entry ? 'c' : 'h';
-    const valid = path.length <= 160 && path.endsWith('.' + extension) &&
-      !['build', 'toolchain'].includes(path.split('/')[0].toLowerCase()) && path.split('/').every((part) => /^[\w][\w.-]*$/.test(part));
-    const collision = Object.keys(project.files).some((file) => file !== renameFrom &&
-      (file === path || file.startsWith(path + '/') || path.startsWith(file + '/')));
-    if (!valid || collision) {
-      event.preventDefault();
-      field.setCustomValidity('Choose a unique project-relative .' + extension + ' path.');
-      field.reportValidity();
-      return;
-    }
-    if (path === renameFrom) return;
-    project.files[path] = renameFrom ? project.files[renameFrom] : '';
-    if (renameFrom) {
-      delete project.files[renameFrom];
-      disposeModel(project, renameFrom);
-      project.open = project.open.map((item) => item === renameFrom ? path : item);
-      project.sideOpen = project.sideOpen.map((item) => item === renameFrom ? path : item);
-      if (project.entry === renameFrom) project.entry = path;
-      if (project.active === renameFrom) project.active = path;
-      if (project.side === renameFrom) project.side = path;
-    }
-    invalidate(project);
-    selectFile(path);
-  };
+  el('new-file').onclick = () => openFileInput(null);
   el('settings').onclick = settings;
   el('settings-dialog').onclose = () => {
     if (el('settings-dialog').returnValue !== 'save') return;
@@ -673,7 +894,8 @@ async function initialize() {
     project.runtime = el('runtime').checked;
     invalidate(project);
   };
-  el('build').onclick = buildProject;
+  el('build').onclick = () => buildProject();
+  setupToolbarMenus();
   workspace.projects.forEach(restoreGroupTabs);
   showProject(activeProject());
 }

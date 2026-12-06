@@ -13,9 +13,13 @@ import sys
 import tempfile
 import time
 from collections import deque
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore, Lock, Timer
+from typing import cast
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .history import History
@@ -27,6 +31,48 @@ JOBS = BoundedSemaphore(2)
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 ASSET = re.compile(r"/assets/[A-Za-z0-9_.-]+")
 LOG = logging.getLogger("potados")
+PUBLIC_ORIGIN = "https://redstonefun.pl"
+PUBLIC_HOST = "redstonefun.pl"
+REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "false").strip().lower()
+LOGIN_CHECK = urlsplit(
+    os.environ.get("POTADOS_REDSTONEFUN_LOGIN_URL", PUBLIC_ORIGIN + "/login")
+)
+
+
+def redstonefun_cookies(headers: list[str]) -> str:
+    raw = "; ".join(headers)
+    if len(raw) > 8192:
+        return ""
+    cookies = SimpleCookie()
+    try:
+        cookies.load(raw)
+    except CookieError:
+        return ""
+    return "; ".join(
+        cookies[name].OutputString()
+        for name in ("session", "remember_token")
+        if name in cookies and cookies[name].value
+    )
+
+
+def is_signed_in(cookies: str) -> bool:
+    connection_type = (
+        HTTPSConnection if LOGIN_CHECK.scheme == "https" else HTTPConnection
+    )
+    connection = connection_type(LOGIN_CHECK.netloc, timeout=2)
+    try:
+        connection.request("GET", "/login", headers={"Cookie": cookies})
+        with connection.getresponse() as response:
+            if response.status == 200:
+                return False
+            if response.status in (302, 303) and response.getheader("Location") in {
+                "/profil",
+                PUBLIC_ORIGIN + "/profil",
+            }:
+                return True
+            raise OSError("Unexpected response from the RedstoneFUN sign-in check.")
+    finally:
+        connection.close()
 
 
 def log(event, **fields):
@@ -58,9 +104,9 @@ class RateLimit:
         with self.lock:
             while self.recent and now - self.recent[0][0] >= 60:
                 self.recent.popleft()
-            if (
-                len(self.recent) >= 30
-                or sum(address == peer for _, address in self.recent) >= 10
+            if len(self.recent) >= 30 or (
+                peer is not None
+                and sum(address == peer for _, address in self.recent) >= 10
             ):
                 return False
             self.recent.append((now, peer))
@@ -92,34 +138,35 @@ def validate(request):
         raise ValueError("Invalid project revision.")
     files = request.get("files")
     entry = request.get("entry")
-    optimization = request.get("optimization")
     mode = request.get("mode")
     runtime = request.get("runtime", False)
     if not isinstance(runtime, bool):
         raise ValueError("Runtime must be a boolean.")
-    if optimization not in ("O0", "O1", "O2", "O3", "Os", "Oz"):
-        raise ValueError("Choose a supported optimization level.")
     if mode not in ("asm", "schematic"):
         raise ValueError("Choose a supported output mode.")
     if not isinstance(files, dict) or not 1 <= len(files) <= 64:
         raise ValueError("A build needs between 1 and 64 project files.")
-    if not isinstance(entry, str) or entry not in files or not entry.endswith(".c"):
-        raise ValueError("Select a C entry file from the project.")
+    if (
+        not isinstance(entry, str)
+        or entry not in files
+        or not entry.endswith((".c", ".asm"))
+    ):
+        raise ValueError("Select a C or assembly source file from the project.")
+    optimization = request.get("optimization", "Oz" if entry.endswith(".asm") else None)
+    if optimization not in ("O0", "O1", "O2", "O3", "Os", "Oz"):
+        raise ValueError("Choose a supported optimization level.")
     for name, source in files.items():
         parts = name.split("/")
         if (
             len(name) > 160
             or parts[0].lower() in {"build", "toolchain"}
             or any(not PART.fullmatch(part) for part in parts)
-            or not name.endswith((".c", ".h"))
             or not isinstance(source, str)
         ):
-            raise ValueError(f"Invalid source or header path: {name}")
+            raise ValueError(f"Invalid project file path: {name}")
         if "\x00" in source:
             raise ValueError("Source files must be UTF-8 text.")
         source.encode("utf-8")
-        if name != entry and name.endswith(".c"):
-            raise ValueError("A project supports one C entry file and local headers.")
         if any("/".join(parts[:index]) in files for index in range(1, len(parts))):
             raise ValueError(f"File and directory paths overlap: {name}")
     return files, entry, optimization, mode, runtime
@@ -228,6 +275,7 @@ def build(request, validated):
 
 
 class Server(ThreadingHTTPServer):
+    history: History
     request_queue_size = 24
     connections = BoundedSemaphore(24)
 
@@ -246,6 +294,10 @@ class Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self.connections.release()
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exception(), (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -281,7 +333,7 @@ class Handler(SimpleHTTPRequestHandler):
         )
         super().end_headers()
 
-    def log_message(self, message, *args):
+    def log_message(self, format, *args):
         # Build events are logged explicitly without echoing user-controlled paths.
         pass
 
@@ -297,11 +349,14 @@ class Handler(SimpleHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def local_host(self):
+    def request_origin(self):
         hosts = self.headers.get_all("Host") or []
-        return len(hosts) == 1 and re.fullmatch(
-            r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", hosts[0]
-        )
+        if len(hosts) == 1:
+            if hosts[0] == PUBLIC_HOST:
+                return PUBLIC_ORIGIN
+            if re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", hosts[0]):
+                return f"http://{hosts[0]}"
+        return None
 
     def static_allowed(self):
         return self.path == "/" or (
@@ -310,8 +365,8 @@ class Handler(SimpleHTTPRequestHandler):
         )
 
     def do_GET(self):
-        if not self.local_host():
-            self.send_json({"error": "Use the local IDE address."}, 403)
+        if not self.request_origin():
+            self.send_json({"error": "Unrecognized IDE address."}, 403)
         elif self.path == "/api/toolchain":
             files = sorted(INCLUDE.glob("*.h")) + [ROOT / "potados_spec.md"]
             self.send_json(
@@ -323,8 +378,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({"error": "Route not found."}, 404)
 
     def do_HEAD(self):
-        if not self.local_host():
-            self.send_json({"error": "Use the local IDE address."}, 403)
+        if not self.request_origin():
+            self.send_json({"error": "Unrecognized IDE address."}, 403)
         elif self.static_allowed():
             super().do_HEAD()
         else:
@@ -340,13 +395,19 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path != "/api/build":
             self.send_json({"error": "Route not found."}, 404)
             return
-        expected = f"http://{self.headers.get('Host', '')}"
+        expected = self.request_origin()
         origins = self.headers.get_all("Origin") or []
-        if not self.local_host() or (origins and origins != [expected]):
-            self.reject("origin", 403, "Use the local IDE address.")
+        needs_login = expected == PUBLIC_ORIGIN or REQUIRE_AUTH == "true"
+        if not expected or ((origins or needs_login) and origins != [expected]):
+            self.reject("origin", 403, "Builds must come from the IDE.")
             return
-        if not RATE.allow(self.client_address[0]):
-            self.reject("rate", 429, "Build rate limit reached. Try again shortly.")
+        cookies = (
+            redstonefun_cookies(self.headers.get_all("Cookie") or [])
+            if needs_login
+            else ""
+        )
+        if needs_login and not cookies:
+            self.require_login()
             return
         if self.headers.get_content_type() != "application/json":
             self.reject("content_type", 415, "Expected application/json.")
@@ -363,6 +424,39 @@ class Handler(SimpleHTTPRequestHandler):
         if not 0 < length <= MAX_REQUEST:
             self.reject("size", 413, "Build request exceeds the 512 KiB limit.")
             return
+        # Nginx limits public clients individually. Its connection to Docker has a shared IP.
+        peer = None if expected == PUBLIC_ORIGIN else self.client_address[0]
+        if not RATE.allow(peer):
+            self.reject("rate", 429, "Build rate limit reached. Try again shortly.")
+            return
+        if not JOBS.acquire(blocking=False):
+            self.reject("busy", 503, "The compiler is busy. Try again shortly.")
+            return
+        try:
+            if cookies and not self.verify_login(cookies):
+                return
+            self.handle_build(length)
+        finally:
+            JOBS.release()
+
+    def verify_login(self, cookies):
+        try:
+            if is_signed_in(cookies):
+                return True
+        except (OSError, HTTPException):
+            self.reject(
+                "auth_unavailable",
+                503,
+                "RedstoneFUN sign-in is unavailable. Try again shortly.",
+            )
+        else:
+            self.require_login()
+        return False
+
+    def require_login(self):
+        self.send_json({"error": "Sign in to RedstoneFUN to build."}, 401)
+
+    def handle_build(self, length):
         try:
             body = self.rfile.read(length)
             if len(body) != length:
@@ -373,20 +467,17 @@ class Handler(SimpleHTTPRequestHandler):
             self.reject(
                 "validation",
                 400,
-                "Invalid build request. Use one C entry file and valid local headers.",
+                "Invalid build request. Choose a .c or .asm file and use valid project-relative paths.",
             )
             return
         except TimeoutError:
             log_rejection("request_timeout", 408)
             return
         self.deadline.cancel()
-        if not JOBS.acquire(blocking=False):
-            self.reject("busy", 503, "The compiler is busy. Try again shortly.")
-            return
         started = time.monotonic()
         build_id = uuid4().hex
         try:
-            self.server.history.save(build_id, request)
+            cast(Server, self.server).history.save(build_id, request)
             log(
                 "build_started",
                 id=build_id,
@@ -413,8 +504,6 @@ class Handler(SimpleHTTPRequestHandler):
                 elapsed_ms=round((time.monotonic() - started) * 1000),
             )
             self.send_json({**result, "buildId": build_id})
-        finally:
-            JOBS.release()
 
 
 def main():
@@ -427,9 +516,24 @@ def main():
     )
     parser.add_argument("--container", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if REQUIRE_AUTH not in {"true", "false"}:
+        parser.error("REQUIRE_AUTH must be true or false.")
+    if (
+        LOGIN_CHECK.scheme not in {"http", "https"}
+        or not LOGIN_CHECK.hostname
+        or LOGIN_CHECK.username is not None
+        or LOGIN_CHECK.path != "/login"
+        or LOGIN_CHECK.query
+        or LOGIN_CHECK.fragment
+    ):
+        parser.error(
+            "POTADOS_REDSTONEFUN_LOGIN_URL must point to the RedstoneFUN /login route."
+        )
     assets = ROOT / "potados-online-compiler/build"
     if not (assets / "index.html").is_file():
-        parser.error("Build the frontend with npm --prefix potados-online-compiler run build.")
+        parser.error(
+            "Build the frontend with npm --prefix potados-online-compiler run build."
+        )
     handler = functools.partial(Handler, directory=str(assets))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     history = History(args.history)
