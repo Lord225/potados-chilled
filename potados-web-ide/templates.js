@@ -1,7 +1,7 @@
 import bubbleSort from '../asm/examples/bubble_sort.asm?raw';
 import collatz from '../asm/examples/collatz.asm?raw';
 import collatzC from '../llvm/examples/src/language/collatz.c?raw';
-import average from '../llvm/examples/src/language/average.c?raw';
+import newtonSqrt from '../llvm/examples/src/language/newton_sqrt.c?raw';
 import bubbleSortC from '../llvm/examples/src/sorting/bubble_sort.c?raw';
 import hybridSort from '../llvm/examples/src/sorting/hybrid_sort.c?raw';
 
@@ -31,10 +31,10 @@ export const templates = {
     entry: 'collatz.asm',
     source: collatz,
   },
-  average: {
-    label: 'Average (FPU)',
-    entry: 'average.c',
-    source: average,
+  newtonSqrt: {
+    label: 'Newton Square Root (FPU)',
+    entry: 'newton_sqrt.c',
+    source: newtonSqrt,
   },
   empty: {
     label: 'Empty Main (C)',

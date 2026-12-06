@@ -255,11 +255,12 @@ def test_binary16_arithmetic_and_conversions(compile_program, tmp_path):
 
 @pytest.mark.parametrize("fast_math", [False, True])
 def test_binary16_fast_math_uses_a_reciprocal(compile_program, tmp_path, fast_math):
-    source = (Path(__file__).resolve().parents[1] / "examples/src/language/average.c").read_text()
+    source = (Path(__file__).resolve().parents[1] / "examples/src/language/newton_sqrt.c").read_text()
     output = compile_program(source, tmp_path, opt="Oz", fast_math=fast_math)
-    opcodes = {entry.source.split()[0].upper() for entry in assemble_file(output).listing}
+    opcodes = [entry.source.split()[0].upper() for entry in assemble_file(output).listing]
     assert "FADD" in opcodes
-    assert opcodes.intersection({"FDIV", "FMUL"}) == ({"FMUL"} if fast_math else {"FDIV"})
+    assert opcodes.count("FDIV") == (1 if fast_math else 2)
+    assert ("FMUL" in opcodes) == fast_math
 
 
 def test_full_word_multiplication_by_three_uses_shift_and_add(compile_program, tmp_path):
