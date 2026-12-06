@@ -643,7 +643,7 @@ function render() {
   renderOutput(project);
 }
 
-function manageProjects() {
+function manageProjects(initialProject = activeProject()) {
   const dialog = el('manage-projects-dialog');
   const picker = el('managed-project');
   const name = el('managed-project-name');
@@ -699,14 +699,15 @@ function manageProjects() {
     dialog.close();
   };
   picker.replaceChildren(...workspace.projects.map(({ id, name }) => new Option(name, id)));
-  picker.value = workspace.active;
+  picker.value = initialProject.id;
   picker.onchange();
   dialog.showModal();
 }
 
-function openProjectPicker() {
+function openProjectPicker(projectToFocus) {
   const dialog = el('open-project-dialog');
   const list = el('project-list');
+  let manageToFocus;
   list.replaceChildren(...workspace.projects.map((project) => {
     const row = document.createElement('li');
     const choice = button(project.name, () => {
@@ -717,11 +718,18 @@ function openProjectPicker() {
       showProject(project);
     });
     if (workspace.active === project.id) choice.setAttribute('aria-current', 'true');
-    row.append(choice);
+    const manage = button('Manage', () => {
+      dialog.close();
+      el('manage-projects-dialog').addEventListener('close', () => openProjectPicker(project), { once: true });
+      manageProjects(project);
+    });
+    manage.setAttribute('aria-label', `Manage ${project.name}`);
+    if (project === projectToFocus) manageToFocus = manage;
+    row.append(choice, manage);
     return row;
   }));
   dialog.showModal();
-  list.querySelector('[aria-current="true"]')?.focus();
+  (manageToFocus ?? list.querySelector('[aria-current="true"]'))?.focus();
 }
 
 async function buildProject(pane = editor) {
@@ -884,8 +892,8 @@ async function initialize() {
     status('Toolchain files unavailable.');
   }
 
-  el('open-project').onclick = openProjectPicker;
-  el('manage-projects').onclick = manageProjects;
+  el('open-project').onclick = () => openProjectPicker();
+  el('manage-projects').onclick = () => manageProjects();
   el('template').replaceChildren(...Object.entries(templates).map(([id, { label }]) => new Option(label, id)));
   el('new-project').onclick = () => {
     el('project-form').reset();

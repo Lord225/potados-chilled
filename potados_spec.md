@@ -188,7 +188,7 @@ can fill all 12 payload bits. The CPU reads the low three as the message.
 | --- | --- | --- |
 | 0 | ZERO (R0) | Always reads as zero. Writes have no effect. |
 | 1 | SP (R1) | Stack pointer, used for PUSH, POP, LDSP and STSP |
-| 2–7 | R2–R7 | General-purpose registers. |
+| 2-7 | R2-R7 | General-purpose registers. |
 
 ## RAM and I/O (Minecraft)
 
@@ -197,8 +197,8 @@ Addresses and displacements count **16-bit words**. The word after
 
 | Address range | Destination |
 | --- | --- |
-| `0x0000–0x07FF` | I/O |
-| `0x0800–0x0FFF` | RAM, 2048 words |
+| `0x0000-0x07FF` | I/O |
+| `0x0800-0x0FFF` | RAM, 2048 words |
 
 ### I/O
 
@@ -211,9 +211,9 @@ The bundled Minecraft ROM template holds 1024 instruction words.
 
 | Address range | Destination |
 | --- | --- |
-| `0x0800–0x09FF` | RAM, 512 words |
-| `0x8000–0x8005` | Six LED registers |
-| `0x8006–0x8007` | Button inputs |
+| `0x0800-0x09FF` | RAM, 512 words |
+| `0x8000-0x8005` | Six LED registers |
+| `0x8006-0x8007` | Button inputs |
 
 `RAM_LOW_ADDRESS` and `RAM_HIGH_ADDRESS` set the inclusive RAM bounds in RTL.
 Data accesses outside RAM go to the I/O bus. The board decodes the low four

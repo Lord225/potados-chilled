@@ -157,7 +157,8 @@ dialog h2 { font-size: 17px; margin: 0 0 16px; }
 dialog label { display: grid; gap: 5px; margin: 12px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 #project-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
-#project-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+#project-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+#project-list button:first-child { text-align: left; overflow-wrap: anywhere; }
 #project-list button[aria-current="true"] { border-color: var(--accent); }
 @media (max-width: 630px) {
   main { grid-template-columns: 134px minmax(0, 1fr); }
