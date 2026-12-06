@@ -28,8 +28,11 @@
 !llvm/build_toolchain.py
 !llvm/examples/
 !llvm/examples/src/
+!llvm/examples/src/language/
+!llvm/examples/src/language/collatz.c
 !llvm/examples/src/sorting/
 !llvm/examples/src/sorting/bubble_sort.c
+!llvm/examples/src/sorting/hybrid_sort.c
 !llvm/compiler/
 !llvm/compiler/**
 !llvm/potados-backend/

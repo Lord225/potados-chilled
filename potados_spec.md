@@ -27,6 +27,8 @@ failed:
     HALT ERROR
 ```
 
+Check ASM examples.
+
 ### Lines and operands
 
 - Write one instruction per line. Separate operands with commas. Blank lines and indentation are optional. A `;` or `#` outside quotes starts a comment.
