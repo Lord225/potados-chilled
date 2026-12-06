@@ -1,7 +1,9 @@
 # POTADOS Chilled instruction set
 
-POTADOS Chilled is a 16-bit, word-addressed CPU. Program ROM and data memory
-each have their own addresses. The program counter (PC) starts at ROM word zero.
+POTADOS Chilled is a 16-bit Harvard CPU with 64k program space and 64k adress space.
+Designed and built by Lord225, it uses compotents from previus project: PotaDOS, build and designed by Gwiezdny and Lord225.
+Special thanks to Gwiezdny for helping with debugging.
+Program ROM and data memory each have their own addresses. The program counter (PC) starts at ROM word zero.
 
 [Chilled ISA spreadsheet](https://docs.google.com/spreadsheets/d/1d5wmLZqNlshigEdmU5qGjrjvVv5hAJYeYVR_nKdvDiA/edit?gid=1142964434#gid=1142964434) · [Original POTADOS spreadsheet](https://docs.google.com/spreadsheets/d/1-NnwgUP3HjRLlcRqC_TUBodh4z-YHebsGjMtsGbqros/edit?gid=1708784066#gid=1708784066)
 
