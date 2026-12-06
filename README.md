@@ -1,62 +1,82 @@
 # POTADOS Chilled
 
-A 16-bit CPU for Minecraft redstone, with SystemVerilog for the FPGA and
-simulator. There’s an assembler, a small C compiler, and a debugger that runs
-the RTL. The [instruction set](potados_spec.md) has the encodings.
+A 16-bit CPU for Minecraft redstone, with a SystemVerilog implementation for
+Tang Nano FPGAs and simulation. Write a program in C or assembly, run it against
+the CPU RTL, or turn it into a Minecraft ROM schematic.
+[Instruction set](potados_spec.md)
 
-## Build and test
+## What's in the repo
 
-Install uv and just. Put the OSS CAD Suite tools on your PATH for Verilator and
-FPGA builds. Run this from the repo root.
+| Directory | Contents |
+| --- | --- |
+| [asm](asm/README.md) | Assembler, ROM schematic exporter, and RedstoneFUN upload |
+| [llvm](llvm/README.md) | Freestanding C frontend, LLVM backend, target headers, and C examples |
+| [potados-emulator](potados-emulator/README.md) | Verilator-based RTL emulator and debugger |
+| [potados-online-compiler](potados-online-compiler/README.md) | potaDOS clang, a browser IDE with local and Docker setup |
+| [rtl](rtl) and [constraints](constraints) | SystemVerilog CPU and Tang Nano pin constraints |
+| [tb](tb) and [testfiles](testfiles) | cocotb testbenches and assembly stress programs |
+| [editors](editors/vscode-potados/README.md) | VS Code extension for POTADOS assembly syntax highlighting |
+
+## Setup
+
+Install `uv` and `just`, then run these commands from the repo root.
 
 ```sh
 uv sync
-just test
-just build
+just --list
 ```
-
-VS Code uses the root `.venv`. Ruff handles Python formatting and imports.
-Run `uv run ruff check` and `uv run basedpyright` from the root to check them.
-
-`just assemble` makes `build/rom.hex` from `demo.asm`. The FPGA recipe uses the
-Tang Nano 9K constraints and writes `build/top.fs`. Use `just program` to load
-it or `just flash` to write it to flash.
-
-## Run a program
-
-```sh
-just assemble
-just llvm-run build/rom.hex
-```
-
-For C, install Clang, CMake and a C++ compiler, then build the backend.
-
-```sh
-just llvm-build-backend
-just llvm-example sample
-just llvm-run llvm/examples/build/sample.asm
-```
-
-The sample returns 42 in R2. The compiler build and calling convention are
-in the [LLVM README](llvm/README.md). Debugger commands are in the
-[emulator README](llvm/potados-emulator/README.md).
 
 ## Minecraft ROMs
+
+Generate a schematic from an assembly file.
 
 ```sh
 just schematic demo.asm demo.schem
 ```
 
-For Redstonefun uploads, copy `.env.example` to `.env` and set
-`REDSTONEFUN_NICK` and `REDSTONEFUN_PASSWORD`.
+To build C programs, install Clang, CMake, Make or Ninja, and a C++ compiler.
+`just llvm-build` builds the pinned LLVM tools and the POTADOS backend.
+If you already have the pinned LLVM build, set `LLVM_BUILD` to its directory
+and run `just llvm-build-backend`. [LLVM build guide](llvm/README.md)
+
+```sh
+just llvm-build
+just c-compile llvm/examples/src/language/sample.c build/sample.asm
+just schematic build/sample.asm build/sample.schem
+```
+
+`just c-compile` builds self-contained programs and defaults to `-Oz`.
+Pass `-O3` after the output path to change the optimization level.
+`just llvm-quicksort-schematic` builds the backend and generates a ready-made
+quicksort ROM.
+
+For RedstoneFUN uploads, copy `.env.example` to `.env` and set
+`REDSTONEFUN_NICK` and `REDSTONEFUN_PASSWORD`. Both recipes print the MROWW
+`//load` command. C uploads save their assembly, IR, and schematic under
+`build/c-upload/`. [Assembler and ROM layout](asm/README.md)
 
 ```sh
 just asm-upload demo.asm
 just c-upload llvm/examples/src/sorting/quicksort.c
 ```
 
-C uploads are for self-contained programs and default to `-Oz`. Pass
-`-O3` after the source to override it. The upload prints the Minecraft
-`/schem load` command. C uploads leave the assembly, IR, and schematic in
-`build/c-upload/`. See the [assembler README](asm/README.md) for ROM layout
-overrides and direct CLI use.
+## Simulate, test, or build for Tang Nano
+
+Put the OSS CAD Suite tools on your `PATH` for Verilator and FPGA builds.
+`just assemble` makes `build/rom.hex` from `demo.asm`. The C example above
+returns 42 in R2. [Emulator and debugger](potados-emulator/README.md)
+
+```sh
+just assemble
+just llvm-run build/rom.hex
+just llvm-run build/sample.asm
+just test
+just build
+```
+
+`just build` writes `build/top.fs` for the Tang Nano 9K. Use `just program`
+to load it or `just flash` to write it to flash. Use `just test-asm` for
+assembler tests and `just llvm-test` for compiler integration tests.
+
+VS Code uses the root `.venv`. Run `uv run ruff check` and
+`uv run basedpyright` for code checks.

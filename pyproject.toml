@@ -21,7 +21,7 @@ potados-asm = { editable_mode = "strict" }
 
 [tool.uv.sources]
 potados-asm = { path = "asm", editable = true }
-potados-emulator = { path = "llvm/potados-emulator", editable = true }
+potados-emulator = { path = "potados-emulator", editable = true }
 
 [tool.ruff]
 extend-exclude = ["**/build", "llvm/llvm-project", "scraps"]
@@ -33,9 +33,9 @@ select = ["E4", "E7", "E9", "F", "I"]
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"
-include = ["asm", "emulator", "llvm", "tb"]
+include = ["asm", "llvm", "potados-emulator", "tb"]
 exclude = ["**/.venv", "**/__pycache__", "**/build", "llvm/llvm-project"]
-extraPaths = ["llvm/potados-emulator/src"]
+extraPaths = ["potados-emulator/src"]
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py"]

@@ -18,7 +18,7 @@ dev = ["pytest>=9.0"]
 
 [tool.uv.sources]
 potados-asm = { path = "../asm", editable = true }
-potados-emulator = { path = "potados-emulator", editable = true }
+potados-emulator = { path = "../potados-emulator", editable = true }
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py"]

@@ -12,7 +12,7 @@ from cocotb.triggers import RisingEdge, Timer
 from cocotb_tools.runner import get_runner
 from potados_asm import assemble, assemble_file
 
-from emulator.pipeline import dump_pipeline, dump_registers, ram, register
+from tb.pipeline_trace import dump_pipeline, dump_registers, ram, register
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RTL_DIR = PROJECT_ROOT / "rtl"

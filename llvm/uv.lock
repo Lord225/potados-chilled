@@ -159,7 +159,7 @@ provides-extras = ["schematic"]
 [[package]]
 name = "potados-emulator"
 version = "0.1.0"
-source = { editable = "potados-emulator" }
+source = { editable = "../potados-emulator" }
 dependencies = [
     { name = "cocotb" },
     { name = "potados-asm" },
@@ -192,7 +192,7 @@ dev = [
 requires-dist = [
     { name = "llvmlite", specifier = ">=0.45" },
     { name = "potados-asm", editable = "../asm" },
-    { name = "potados-emulator", editable = "potados-emulator" },
+    { name = "potados-emulator", editable = "../potados-emulator" },
     { name = "pycparser", specifier = ">=3.0" },
 ]
 

@@ -100,6 +100,6 @@ octet-based spill/frame bookkeeping separately from C's word addresses.
 
 For a codegen failure, rerun `llc` with the command printed by `--verbose`.
 The target is `-march=potados_chilled`. Keep `-verify-machineinstrs` enabled.
-Use the [RTL debugger](potados-emulator/README.md) to check the emitted program.
+Use the [RTL debugger](../potados-emulator/README.md) to check the emitted program.
 The hardware MUL uses the low eight bits of each operand, so full-width C
 multiplication needs an expansion.

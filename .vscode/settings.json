@@ -43,5 +43,6 @@
     "GHDL_PREFIX": "${env:HOME}/oss-cad-suite/lib/ghdl",
     "PYTHONHOME": null,
     "VIRTUAL_ENV": null
-  }
+  },
+  "python.analysis.typeCheckingMode": "off"
 }

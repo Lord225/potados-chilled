@@ -4,6 +4,7 @@ __pycache__/
 build/
 *.pyc
 /cache/
+/history/
 .env
 /scraps/
 /rom.hex

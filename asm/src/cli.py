@@ -53,7 +53,12 @@ def run(argv: list[str] | None = None) -> int:
             schematic = generate_schematic(result, args.template, args.schematic_config)
             if args.upload:
                 assert isinstance(nick, str) and nick
-                output = Path(args.output) if args.output else Path("cache") / f"{secrets.token_hex(5)}.schem"
+                if args.output:
+                    output = Path(args.output)
+                else:
+                    if "/" in nick or "\\" in nick:
+                        raise UploadError("Redstonefun nickname must not contain path separators")
+                    output = Path("cache", "potados", f"{nick}@{secrets.token_hex(5)}.schem")
                 if output.suffix.lower() != ".schem":
                     raise SchematicError("Upload output path must end in .schem")
                 password = args.password or os.environ.get("REDSTONEFUN_PASSWORD")

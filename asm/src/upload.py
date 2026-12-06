@@ -56,7 +56,8 @@ class _Page(HTMLParser):
     def form(self, endpoint: str, page_url: str) -> dict | None:
         return next((form for form in self.forms if urljoin(page_url, form["action"]) == endpoint), None)
 
-    def has_schematic(self, path: Path, nick: str) -> bool:
+    def has_schematic(self, filename: str, nick: str) -> bool:
+        path = Path(filename)
         names = {path.name, path.stem, f"{nick}@{path.name}", f"{nick}@{path.stem}"}
         return any(cell in names for cell in self.cells) or any(
             unquote(urlsplit(link).path).rsplit("/", 1)[-1] in names
@@ -79,6 +80,8 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
     except ImportError as error:
         raise UploadError("Upload support requires: pip install 'potados-asm[schematic]'") from error
     path = Path(path)
+    # Redstonefun adds the account prefix to the submitted filename.
+    filename = path.name.removeprefix(f"{nick}@")
     stage = "loading the login page"
     try:
         with requests.Session() as session:
@@ -107,7 +110,7 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
                 raise UploadError("Redstonefun login failed or the profile upload form is unavailable")
             if len(upload_form["files"]) != 1:
                 raise UploadError("Could not identify the schematic file field in Redstonefun's upload form")
-            if before.has_schematic(path, nick):
+            if before.has_schematic(filename, nick):
                 raise UploadError("A schematic with this name already exists in your Redstonefun profile")
 
             stage = "uploading the schematic"
@@ -115,7 +118,7 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
                 response = session.post(
                     UPLOAD_URL,
                     data=upload_form["hidden"],
-                    files={upload_form["files"][0]: (path.name, schematic, "application/octet-stream")},
+                    files={upload_form["files"][0]: (filename, schematic, "application/octet-stream")},
                     headers={"Origin": SITE_URL, "Referer": PROFILE_URL},
                     timeout=60, allow_redirects=False,
                 )
@@ -132,13 +135,13 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
             landing.raise_for_status()
             after = landing if destination == PROFILE_URL else session.get(PROFILE_URL, timeout=60, allow_redirects=False)
             after.raise_for_status()
-            if after.status_code != 200 or not _Page(after.text).has_schematic(path, nick):
+            if after.status_code != 200 or not _Page(after.text).has_schematic(filename, nick):
                 raise UploadError("Could not confirm the schematic in your Redstonefun profile; check /profil before retrying")
     except requests.RequestException as error:
         # Do not include the request body or credentials in error messages.
         detail = f"HTTP {error.response.status_code}" if error.response is not None else type(error).__name__
         raise UploadError(f"Could not upload schematic to Redstonefun (network or HTTP error while {stage}: {detail})") from error
-    return f"/schem load {nick}@{path.name}"
+    return f"//load rf/{nick}@{filename}"
 
 
 def copy_command(command: str) -> None:

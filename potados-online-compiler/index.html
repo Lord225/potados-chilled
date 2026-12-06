@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>potaDOS clang</title>
+</head>
+<body>
+  <header class="toolbar">
+    <strong class="brand"><span aria-hidden="true">🐱</span> potaDOS clang</strong>
+    <label class="project-picker">Project <select id="projects"></select></label>
+    <button id="new-project">New project</button>
+    <div class="grow"></div>
+    <button id="split" aria-pressed="false" title="Split editor">Split editor</button>
+    <button id="settings">Build settings</button>
+    <button id="build" class="primary">Build <kbd>Ctrl+Enter</kbd></button>
+  </header>
+  <main>
+    <aside aria-label="Explorer">
+      <div class="section-heading">Explorer <button id="new-file" title="New header" aria-label="New header">+</button></div>
+      <div id="tree"></div>
+    </aside>
+    <section class="workspace" aria-label="Workspace">
+      <div id="editor-groups">
+        <section class="editor-group" aria-label="Primary editor">
+          <div class="tabs" id="tabs" aria-label="Open files"></div>
+          <div id="editor" class="editor-surface"></div>
+        </section>
+        <section class="editor-group" id="side-group" aria-label="Side editor" hidden>
+          <div class="tabs" id="side-tabs" aria-label="Side file"></div>
+          <div id="side-editor" class="editor-surface"></div>
+        </section>
+      </div>
+      <details id="output" open>
+        <summary>Build output <span id="rom"></span></summary>
+        <p class="archive-notice">Build requests send source and headers to this server, which keeps accepted snapshots for up to 7 days.</p>
+        <div id="diagnostics" aria-live="polite"></div>
+      </details>
+    </section>
+  </main>
+  <div id="status" role="status" hidden></div>
+  <dialog id="project-dialog">
+    <form method="dialog" id="project-form">
+      <h2>New project</h2>
+      <label>Name <input id="project-name" required maxlength="60" placeholder="My Potados project"></label>
+      <label>Template <select id="template"><option value="bubble">Bubble Sort in C</option><option value="empty">Empty Main</option></select></label>
+      <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="create">Create</button></div>
+    </form>
+  </dialog>
+  <dialog id="file-dialog">
+    <form method="dialog" id="file-form">
+      <h2 id="file-title">New header</h2>
+      <label>Project path <input id="file-name" required maxlength="160" placeholder="include/sort.h"></label>
+      <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog">
+    <form method="dialog">
+      <h2>Build settings</h2>
+      <label>Optimization <select id="optimization"><option>O0</option><option>O1</option><option>O2</option><option>O3</option><option>Os</option><option>Oz</option></select></label>
+      <label>Outputs <select id="mode"><option value="schematic">Assembly + schematic</option><option value="asm">Assembly only</option></select></label>
+      <label class="checkbox"><input id="runtime" type="checkbox"> Link standard runtime</label>
+      <div class="dialog-actions"><button value="cancel">Cancel</button><button class="primary" value="save">Save</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

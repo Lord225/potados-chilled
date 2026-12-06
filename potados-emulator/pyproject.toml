@@ -14,7 +14,7 @@ dependencies = ["potados-asm", "cocotb>=2.0.1"]
 potados-emulator = "potados_emulator.cli:main"
 
 [tool.uv.sources]
-potados-asm = { path = "../../asm", editable = true }
+potados-asm = { path = "../asm", editable = true }
 
 [tool.hatch.build.targets.wheel.force-include]
 "rtl/potados_sim_top.sv" = "potados_emulator/potados_sim_top.sv"

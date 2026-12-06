@@ -70,7 +70,7 @@ def _login_steps(profile=UPLOAD_FORM):
 
 
 def test_frontend_session_login_upload_and_confirmation(tmp_path, monkeypatch):
-    path = tmp_path / "test.schem"
+    path = tmp_path / "TestNick@test.schem"
     path.write_bytes(b"schematic bytes")
 
     def upload(kwargs):
@@ -87,7 +87,7 @@ def test_frontend_session_login_upload_and_confirmation(tmp_path, monkeypatch):
         ("GET", SITE_URL + "/", _response(html="Uploaded")),
         ("GET", PROFILE_URL, _response(html=LISTED)),
     ])
-    assert upload_schematic(path, "TestNick", "test-password") == "/schem load TestNick@test.schem"
+    assert upload_schematic(path, "TestNick", "test-password") == "//load rf/TestNick@test.schem"
     assert session.calls[1][2]["data"] == {
         "csrf_token": "login-token", "nickname": "TestNick", "password": "test-password",
     }
@@ -157,7 +157,7 @@ def test_profile_redirect_can_confirm_upload(tmp_path, monkeypatch):
         ("POST", UPLOAD_URL, _response(303, location="/profil")),
         ("GET", PROFILE_URL, _response(html=LISTED)),
     ])
-    assert upload_schematic(path, "nick", "secret") == "/schem load nick@test.schem"
+    assert upload_schematic(path, "nick", "secret") == "//load rf/nick@test.schem"
 
 
 @pytest.mark.parametrize("profile", [
@@ -185,18 +185,19 @@ def test_cli_assembles_uploads_and_copies(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", StringIO("HALT"))
     monkeypatch.setenv("REDSTONEFUN_NICK", "TestNick")
     monkeypatch.setenv("REDSTONEFUN_PASSWORD", "secret")
+    monkeypatch.setattr(cli.secrets, "token_hex", lambda _: "0123456789")
     commands = []
 
     def upload(path, nick, password):
-        assert path.parent.name == "cache"
-        assert path.suffix == ".schem"
+        assert path.as_posix() == "cache/potados/TestNick@0123456789.schem"
         assert path.read_bytes().startswith(b"\x1f\x8b")
         assert (nick, password) == ("TestNick", "secret")
-        return f"/schem load {nick}@{path.name}"
+        return f"//load rf/{path.name}"
 
     monkeypatch.setattr(cli, "upload_schematic", upload)
     monkeypatch.setattr(cli, "copy_command", commands.append)
     assert run(["-", "--upload", "--copy"]) == 0
+    assert commands == ["//load rf/TestNick@0123456789.schem"]
     assert commands[0] in capsys.readouterr().out
 
 

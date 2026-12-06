@@ -1,18 +1,12 @@
-"""Human-readable views of POTADOS pipeline registers.
-
-The formatter accepts packed SystemVerilog stage values so it can be used both
-by Cocotb traces and by a future software emulator.
-"""
+"""Format register and pipeline state read by the Cocotb RTL testbenches."""
 
 from __future__ import annotations
 
 from typing import Any
 
-MEMORY_NONE = 0
 MEMORY_LOAD = 1
 MEMORY_STORE = 2
 
-WB_NONE = 0
 WB_ALU = 1
 WB_MEMORY = 2
 WB_FPU = 3
@@ -99,7 +93,7 @@ def _writeback_cell(stage: int, ram_load_data: int) -> str:
 
 
 def dump_pipeline(dut: Any) -> str:
-    return format_pipeline(
+    return _format_pipeline(
         int(dut.execute_stage_next.value),
         int(dut.execute_stage.value),
         int(dut.memory_stage.value),
@@ -124,7 +118,7 @@ def dump_registers(dut: Any) -> str:
     return ",".join(out)
 
 
-def format_pipeline(
+def _format_pipeline(
     decode_stage: int,
     execute_stage: int,
     memory_stage: int,

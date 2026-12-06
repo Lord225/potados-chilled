@@ -93,16 +93,25 @@ def test_regular_register_fields_are_visible_in_the_encoded_word() -> None:
     word = assemble("SUB R4, R2, R3", filename="fields.asm").dense_words()[0]
 
     assert (word >> 12) & 0b1111 == 0b0000  # primary opcode: integer ALU
-    assert (word >> 9) & 0b111 == 0b100     # destination: R4
-    assert (word >> 6) & 0b111 == 0b010     # function: SUB
-    assert (word >> 3) & 0b111 == 0b011     # source B: R3
-    assert word & 0b111 == 0b010            # source A: R2
+    assert (word >> 9) & 0b111 == 0b100  # destination: R4
+    assert (word >> 6) & 0b111 == 0b010  # function: SUB
+    assert (word >> 3) & 0b111 == 0b011  # source B: R3
+    assert word & 0b111 == 0b010  # source A: R2
 
 
-@pytest.mark.parametrize("name,code", [
-    ("NONE", 0), ("SHUT", 1), ("PASS", 2), ("WAIT", 3),
-    ("ERROR", 4), ("BREAK", 5), ("BRAKE", 5), ("ASSERT", 6),
-])
+@pytest.mark.parametrize(
+    "name,code",
+    [
+        ("NONE", 0),
+        ("SHUT", 1),
+        ("PASS", 2),
+        ("WAIT", 3),
+        ("ERROR", 4),
+        ("BREAK", 5),
+        ("BRAKE", 5),
+        ("ASSERT", 6),
+    ],
+)
 def test_halt_message_encodings(name: str, code: int) -> None:
     assert assemble(f"HALT {name}").dense_words() == [0xF000 | code]
     if name != "NONE":
@@ -124,10 +133,17 @@ def test_li_preserves_all_low_byte_values_with_signed_addi() -> None:
             for word in words:
                 immediate = int(f"{(word >> 4) & 0xFF:08b}"[::-1], 2)
                 if word >> 12 == 5:
-                    loaded = immediate << 8 if word & 8 else (immediate if immediate < 128 else immediate - 256) & 0xFFFF
+                    loaded = (
+                        immediate << 8
+                        if word & 8
+                        else (immediate if immediate < 128 else immediate - 256)
+                        & 0xFFFF
+                    )
                 else:
                     assert word >> 12 == 4
-                    loaded = (loaded + (immediate if immediate < 128 else immediate - 256)) & 0xFFFF
+                    loaded = (
+                        loaded + (immediate if immediate < 128 else immediate - 256)
+                    ) & 0xFFFF
             assert loaded == value
 
 
@@ -135,19 +151,19 @@ def test_irregular_immediate_fields_are_encoded_explicitly() -> None:
     shift = assemble("SH R2, R3, -1", filename="fields.asm").dense_words()[0]
     assert (shift >> 12) & 0b1111 == 0b0010
     assert (shift >> 8) & 0b1111 == 0b1000  # reversed magnitude: 1
-    assert (shift >> 6) & 0b11 == 0b01      # right shift
-    assert (shift >> 3) & 0b111 == 0b011     # source: R3
-    assert shift & 0b111 == 0b010            # destination: R2
+    assert (shift >> 6) & 0b11 == 0b01  # right shift
+    assert (shift >> 3) & 0b111 == 0b011  # source: R3
+    assert shift & 0b111 == 0b010  # destination: R2
 
     addi = assemble("ADDI R3, -1", filename="fields.asm").dense_words()[0]
-    assert (addi >> 4) & 0xFF == 0xFF       # reversed signed IMM8: -1
-    assert (addi >> 3) & 1 == 0             # reserved bit
-    assert addi & 0b111 == 0b011                  # source/destination: R3
+    assert (addi >> 4) & 0xFF == 0xFF  # reversed signed IMM8: -1
+    assert (addi >> 3) & 1 == 0  # reserved bit
+    assert addi & 0b111 == 0b011  # source/destination: R3
 
     lui = assemble("LUI R2, 0xA5", filename="fields.asm").dense_words()[0]
-    assert (lui >> 4) & 0xFF == 0xA5        # reversed IMM8 (A5 is symmetric)
-    assert (lui >> 3) & 1 == 1              # upper-byte selector
-    assert lui & 0b111 == 0b010                 # destination: R2
+    assert (lui >> 4) & 0xFF == 0xA5  # reversed IMM8 (A5 is symmetric)
+    assert (lui >> 3) & 1 == 1  # upper-byte selector
+    assert lui & 0b111 == 0b010  # destination: R2
 
 
 def test_long_jump_encodes_the_target_as_a_separate_word() -> None:
@@ -179,9 +195,12 @@ def test_long_jumps_and_labels_use_word_addresses() -> None:
     )
     assert result.symbols == {"start": 0, "target": 4}
     assert result.dense_words() == [
-        0xA11A, 0x2000,
-        0xB040, 0x0000,
-        0xBE80, 0x0000,
+        0xA11A,
+        0x2000,
+        0xB040,
+        0x0000,
+        0xBE80,
+        0x0000,
         0xF000,
     ]
 
@@ -214,8 +233,7 @@ def test_lli_loads_label_word_address_as_a_value(forward: bool) -> None:
 @pytest.mark.parametrize("mnemonic", ["LI", "LEA"])
 def test_load_full_label_address_above_signed_byte_range(mnemonic: str) -> None:
     result = assemble(
-        f"{mnemonic} R7, branch_57_return\nHALT\n"
-        ".org 421\nbranch_57_return: HALT\n"
+        f"{mnemonic} R7, branch_57_return\nHALT\n.org 421\nbranch_57_return: HALT\n"
     )
     assert result.symbols["branch_57_return"] == 421
     # 0x0200 + (-91) = 0x01A5; symbolic loads have a stable two-word width.
@@ -234,7 +252,7 @@ def test_jalr_padding_counts_toward_labels_and_output_formats() -> None:
 
 def test_comments_sections_data_and_expressions() -> None:
     result = assemble(
-        r'''
+        r"""
         .equ OFFSET, 2
         .section vectors, 0x0002
         start: .word 0x1234
@@ -243,7 +261,7 @@ def test_comments_sections_data_and_expressions() -> None:
         data: .string "A#;", "\n" ; comment after quoted comment markers
               .byte %lo(start + OFFSET)
               JMP start
-        ''',
+        """,
         filename="sections.asm",
     )
     assert result.symbols == {"OFFSET": 2, "vectors": 2, "start": 2, "data": 0x10}
@@ -280,18 +298,43 @@ def test_cli_writes_requested_format(tmp_path: Path) -> None:
 
 def test_example_assembles_to_the_cpu_regression_rom() -> None:
     example = ASM_ROOT / "examples" / "multiply_accumulate.asm"
-    regression_program = PROJECT_ROOT / "tb" / "programs" / "multiply_accumulate_then_halt.asm"
+    regression_program = (
+        PROJECT_ROOT / "tb" / "programs" / "multiply_accumulate_then_halt.asm"
+    )
     result = assemble(example.read_text(encoding="utf-8"), filename=str(example))
-    regression_result = assemble(regression_program.read_text(encoding="utf-8"), filename=str(regression_program))
+    regression_result = assemble(
+        regression_program.read_text(encoding="utf-8"), filename=str(regression_program)
+    )
     assert result.dense_words() == regression_result.dense_words()
     assert result.dense_words() == [
-        0x5C02, 0x0000, 0x0000, 0x0000,
-        0x5203, 0x0000, 0x0000, 0x0000,
-        0x09DA, 0x0000, 0x0000, 0x0000,
-        0x5A05, 0x0000, 0x0000, 0x0000,
-        0x5606, 0x0000, 0x0000, 0x0000,
-        0x0FF5, 0x0000, 0x0000, 0x0000,
-        0x047C, 0x0000, 0x0000, 0x0000,
+        0x5C02,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x5203,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x09DA,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x5A05,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x5606,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x0FF5,
+        0x0000,
+        0x0000,
+        0x0000,
+        0x047C,
+        0x0000,
+        0x0000,
+        0x0000,
         0xF000,
     ]
 
@@ -304,11 +347,16 @@ def test_cli_writes_raw_binary(tmp_path: Path) -> None:
     assert output.read_bytes() == bytes.fromhex("B040 2C48")
 
 
-@pytest.mark.parametrize("program", sorted(PROGRAM_DIR.glob("*.asm")), ids=lambda path: path.stem)
+@pytest.mark.parametrize(
+    "program", sorted(PROGRAM_DIR.glob("*.asm")), ids=lambda path: path.stem
+)
 def test_cpu_program_sources_assemble(program: Path) -> None:
     result = assemble_file(program)
     assert result.words, f"{program.name} emitted no words"
-    assert all(0 <= address <= 0xFFFF and 0 <= word <= 0xFFFF for address, word in result.words.items())
+    assert all(
+        0 <= address <= 0xFFFF and 0 <= word <= 0xFFFF
+        for address, word in result.words.items()
+    )
 
 
 @pytest.mark.parametrize(
@@ -338,7 +386,12 @@ def test_source_errors_include_location(source: str, message: str) -> None:
         assemble(source, filename="bad.asm")
     assert str(captured.value).startswith("bad.asm:")
     assert message in str(captured.value)
-@pytest.mark.parametrize("mnemonic", ["RSH", "LSH", "RASH", "LASH", "ADDI", "LLI", "LUI", "LD", "ST", "LDSP", "STSP"])
+
+
+@pytest.mark.parametrize(
+    "mnemonic",
+    ["RSH", "LSH", "RASH", "LASH", "ADDI", "LLI", "LUI", "LD", "ST", "LDSP", "STSP"],
+)
 def test_immediate_bit_weights_match_the_isa(mnemonic: str) -> None:
     shifts = {"RSH", "LSH", "RASH", "LASH"}
     width = 4 if mnemonic in shifts else 6 if mnemonic in {"LD", "ST"} else 8
@@ -359,6 +412,8 @@ def test_immediate_bit_weights_match_the_isa(mnemonic: str) -> None:
 
 @pytest.mark.parametrize("mnemonic", ["LLI", "ADDI", "LDSP", "STSP"])
 @pytest.mark.parametrize("value", [-129, 128, 255])
-def test_signed_byte_immediates_reject_values_outside_the_new_range(mnemonic: str, value: int) -> None:
+def test_signed_byte_immediates_reject_values_outside_the_new_range(
+    mnemonic: str, value: int
+) -> None:
     with pytest.raises(AssemblerError, match=r"out of range \[-128..127\]"):
         assemble(f"{mnemonic} R2, {value}")

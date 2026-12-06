@@ -222,7 +222,7 @@ requires-dist = [
     { name = "cocotb", specifier = ">=2.0.1" },
     { name = "llvmlite", specifier = ">=0.45" },
     { name = "potados-asm", extras = ["schematic"], editable = "asm" },
-    { name = "potados-emulator", editable = "llvm/potados-emulator" },
+    { name = "potados-emulator", editable = "potados-emulator" },
     { name = "pycparser", specifier = ">=3.0" },
     { name = "pytest", specifier = ">=9.0.3" },
 ]
@@ -237,7 +237,7 @@ dev = [
 [[package]]
 name = "potados-emulator"
 version = "0.1.0"
-source = { editable = "llvm/potados-emulator" }
+source = { editable = "potados-emulator" }
 dependencies = [
     { name = "cocotb" },
     { name = "potados-asm" },
