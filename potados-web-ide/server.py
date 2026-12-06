@@ -213,7 +213,7 @@ def build(request, validated):
         command = [
             sys.executable,
             "-m",
-            "potados-online-compiler.worker",
+            "potados-web-ide.worker",
             directory,
             entry,
             optimization,
@@ -529,10 +529,10 @@ def main():
         parser.error(
             "POTADOS_REDSTONEFUN_LOGIN_URL must point to the RedstoneFUN /login route."
         )
-    assets = ROOT / "potados-online-compiler/build"
+    assets = ROOT / "potados-web-ide/build"
     if not (assets / "index.html").is_file():
         parser.error(
-            "Build the frontend with npm --prefix potados-online-compiler run build."
+            "Build the frontend with npm --prefix potados-web-ide run build."
         )
     handler = functools.partial(Handler, directory=str(assets))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")

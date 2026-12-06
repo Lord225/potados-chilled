@@ -1,5 +1,5 @@
 {
-  "name": "potados-online-compiler",
+  "name": "potados-web-ide",
   "private": true,
   "type": "module",
   "scripts": { "build": "vite build --base=./ --outDir build" },

@@ -36,6 +36,6 @@ Copy `.env.example` to `.env` and fill in your RedstoneFUN login to use
 docker compose up --build -d
 ```
 
-Open [the IDE](http://127.0.0.1:4175/). [Docker and host setup](potados-online-compiler/README.md)
+Open [the IDE](http://127.0.0.1:4175/). [Docker and host setup](potados-web-ide/README.md)
 
 Run `just --list` for the other commands. [VS Code syntax extension](editors/vscode-potados/README.md)

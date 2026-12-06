@@ -1,9 +1,9 @@
 services:
-  potados-online-compiler:
-    image: potados-online-compiler:local
+  potados-web-ide:
+    image: potados-web-ide:local
     build:
       context: .
-      dockerfile: potados-online-compiler/Dockerfile
+      dockerfile: potados-web-ide/Dockerfile
     init: true
     restart: unless-stopped
     read_only: true

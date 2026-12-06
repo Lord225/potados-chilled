@@ -1,10 +1,10 @@
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /app
-COPY potados-online-compiler/package.json potados-online-compiler/package-lock.json ./
+COPY potados-web-ide/package.json potados-web-ide/package-lock.json ./
 RUN npm ci
-COPY potados-online-compiler/*.js potados-online-compiler/index.html potados-online-compiler/style.css ./
-COPY potados-online-compiler/assets/ ./assets/
-COPY potados-online-compiler/public/ ./public/
+COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/style.css ./
+COPY potados-web-ide/assets/ ./assets/
+COPY potados-web-ide/public/ ./public/
 RUN npm run build
 
 FROM ubuntu:24.04 AS toolchain
@@ -54,12 +54,12 @@ COPY potados_spec.md ./
 COPY asm/src/rom.json asm/src/
 COPY llvm/build_toolchain.py llvm/
 COPY llvm/compiler/ llvm/compiler/
-COPY potados-online-compiler/*.py potados-online-compiler/
-COPY --from=frontend /app/build/ potados-online-compiler/build/
+COPY potados-web-ide/*.py potados-web-ide/
+COPY --from=frontend /app/build/ potados-web-ide/build/
 RUN /opt/potados-llvm/bin/opt --version \
     && /opt/potados-llvm/bin/clang --version \
     && install -d -m 0700 -o 65534 -g 65534 /var/lib/potados/history
 VOLUME ["/var/lib/potados/history"]
 USER 65534:65534
 EXPOSE 4175
-CMD ["/app/.venv/bin/python", "-m", "potados-online-compiler.server", "--container"]
+CMD ["/app/.venv/bin/python", "-m", "potados-web-ide.server", "--container"]

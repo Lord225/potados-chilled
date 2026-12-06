@@ -17,6 +17,25 @@ uv sync
 just llvm-build
 ```
 
-This fetches the pinned LLVM submodule if needed and builds LLVM and the POTADOS backend.
+This fetches the pinned LLVM submodule if needed and builds LLVM and the POTADOS backend. Use `JOBS=8 just llvm-build` for a parallel build with eight jobs.
 
-To try it, run `just llvm-example sample`. The output is `llvm/examples/build/sample.asm`.
+## Try it
+
+Install Verilator to run programs or tests. From the repo root, run
+
+```sh
+just llvm-example sample
+just llvm-run llvm/examples/build/sample.asm
+just llvm-test
+```
+
+For your own C file, give it a `main` and compile it with
+
+```sh
+uv run python -m llvm.compiler.driver program.c -O2 -o program.asm
+just llvm-run program.asm
+```
+
+Use `-o program.hex` for a ROM image, `-Oz` to optimize for size, or `uv run potados-emulator debug program.asm` to step through the assembly.
+
+On POTADOS, a C byte is one 16-bit RAM cell. Pointer arithmetic moves in cells, so adding 1 to an `int *` advances one RAM address.
