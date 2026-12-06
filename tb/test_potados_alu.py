@@ -8,8 +8,7 @@ from typing import Any
 
 import cocotb
 import pytest
-from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer
+from cocotb.triggers import Timer
 from cocotb_tools.runner import get_runner
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -48,22 +47,13 @@ CMP_RESULT_FALSE = 2
 EDGE_VALUES = (0x0000, 0x0001, 0x0002, 0x7FFF, 0x8000, 0xFFFE, 0xFFFF)
 
 
-async def _clock_cycles(dut: Dut, cycles: int) -> None:
-    for _ in range(cycles):
-        await RisingEdge(dut.clk)
-        await Timer(1, unit="ns")
-
-
 async def _reset(dut: Dut) -> None:
-    dut.reset.value = 1
     dut.alu_request.value = _pack_alu_request(
         cin=0, operand_a=0, operand_b=0, alu_op=ALU_NONE, cmp_op=CMP_NONE
     )
-    await _clock_cycles(dut, 2)
+    await Timer(1, unit="ns")
     assert int(dut.alu_output.value) == 0
     assert int(dut.cmp_output.value) == CMP_RESULT_NONE
-    assert int(dut.out_ready.value) == 0
-    dut.reset.value = 0
 
 
 async def _execute(
@@ -82,7 +72,7 @@ async def _execute(
         alu_op=alu_op,
         cmp_op=cmp_op,
     )
-    await _clock_cycles(dut, 1)
+    await Timer(1, unit="ns")
 
 
 def _pack_alu_request(
@@ -149,16 +139,22 @@ def _expected_output(
     if alu_op == ALU_XOR:
         return operand_a ^ operand_b, CMP_RESULT_NONE, 1
     if alu_op == ALU_NOT:
-        return (~operand_a) & 0xFFFF, CMP_RESULT_NONE, 1
+        return (~operand_b) & 0xFFFF, CMP_RESULT_NONE, 1
     if alu_op == ALU_MUL:
         return (operand_a & 0xFF) * (operand_b & 0xFF), CMP_RESULT_NONE, 1
-    if alu_op in (ALU_SH, ALU_ASH):
-        shift = _signed16(operand_b)
-        if shift < 0:
-            result = 0 if shift <= -16 else operand_a << -shift
+    if alu_op == ALU_SH:
+        shift = operand_b & 0x1F
+        if shift & 0x10:
+            result = operand_a >> ((-shift) & 0x1F)
         else:
-            value = _signed16(operand_a) if alu_op == ALU_ASH else operand_a
-            result = value >> min(shift, 16)
+            result = operand_a << shift
+        return result & 0xFFFF, CMP_RESULT_NONE, 1
+    if alu_op == ALU_ASH:
+        shift = operand_b & 0x1F
+        if shift & 0x10:
+            result = _signed16(operand_a) >> ((-shift) & 0x1F)
+        else:
+            result = operand_a << shift
         return result & 0xFFFF, CMP_RESULT_NONE, 1
     if alu_op == ALU_SET:
         result = _compare(operand_a, operand_b, cmp_op)
@@ -173,21 +169,17 @@ def _expected_output(
 
 
 def _assert_result(dut: Dut, expected: tuple[int, int, int]) -> None:
-    output, comparison, ready = expected
+    output, comparison, _ = expected
     assert int(dut.alu_output.value) == output
     assert int(dut.cmp_output.value) == comparison
-    assert int(dut.out_ready.value) == ready
 
 
 @cocotb.test()
 async def arithmetic_and_logic_operations(dut: Dut) -> None:
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     await _execute(dut, alu_op=ALU_ADD, operand_a=0x1234, operand_b=0x0102)
     assert int(dut.alu_output.value) == 0x1336
-    assert int(dut.out_ready.value) == 1
     assert int(dut.cmp_output.value) == CMP_RESULT_NONE
 
     await _execute(dut, alu_op=ALU_ADD, operand_a=0xFFFF, operand_b=0, cin=1)
@@ -205,41 +197,31 @@ async def arithmetic_and_logic_operations(dut: Dut) -> None:
     await _execute(dut, alu_op=ALU_XOR, operand_a=0xA5A5, operand_b=0x3C3C)
     assert int(dut.alu_output.value) == 0x9999
 
-    await _execute(dut, alu_op=ALU_NOT, operand_a=0x00F0, operand_b=0x0000)
+    await _execute(dut, alu_op=ALU_NOT, operand_a=0x0000, operand_b=0x00F0)
     assert int(dut.alu_output.value) == 0xFF0F
 
 
 @cocotb.test()
 async def multiply_and_shift_operations(dut: Dut) -> None:
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     await _execute(dut, alu_op=ALU_MUL, operand_a=0x1234, operand_b=3)
     assert int(dut.alu_output.value) == 0x009C
-    assert int(dut.out_ready.value) == 1
 
-    await _execute(dut, alu_op=ALU_MUL, operand_a=0x12FF, operand_b=0xABFF)
-    assert int(dut.alu_output.value) == 0xFE01
-    await _execute(dut, alu_op=ALU_MUL, operand_a=0xFF00, operand_b=0xFFFF)
-    assert int(dut.alu_output.value) == 0
-
-    await _execute(dut, alu_op=ALU_SH, operand_a=1, operand_b=-4)
+    await _execute(dut, alu_op=ALU_SH, operand_a=1, operand_b=4)
     assert int(dut.alu_output.value) == 0x0010
 
-    # Positive shift amounts shift right by that many bits.
-    await _execute(dut, alu_op=ALU_SH, operand_a=0x8001, operand_b=1)
+    # Negative signed IMM5 values shift right; -1 shifts right by one bit.
+    await _execute(dut, alu_op=ALU_SH, operand_a=0x8001, operand_b=-1)
     assert int(dut.alu_output.value) == 0x4000
 
-    # Arithmetic right shifts preserve the sign.
-    await _execute(dut, alu_op=ALU_ASH, operand_a=0x8001, operand_b=1)
+    # Negative signed IMM5 values preserve the sign for arithmetic shifts.
+    await _execute(dut, alu_op=ALU_ASH, operand_a=0x8001, operand_b=-1)
     assert int(dut.alu_output.value) == 0xC000
 
 
 @cocotb.test()
 async def comparison_and_set_operations(dut: Dut) -> None:
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     await _execute(dut, alu_op=ALU_CMP, operand_a=5, operand_b=3, cmp_op=CMP_GE)
@@ -263,8 +245,6 @@ async def comparison_and_set_operations(dut: Dut) -> None:
 @cocotb.test()
 async def randomised_all_operation_inputs(dut: Dut) -> None:
     """Case 2: exercise every ALU opcode with reproducible random inputs."""
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     rng = random.Random(0x504F5441)
@@ -290,8 +270,6 @@ async def randomised_all_operation_inputs(dut: Dut) -> None:
 @cocotb.test()
 async def edge_case_matrix_for_all_operations(dut: Dut) -> None:
     """Case 1: check every opcode against important 16-bit boundary values."""
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     for alu_op in range(ALU_NONE, ALU_CMP + 1):
@@ -316,8 +294,6 @@ async def edge_case_matrix_for_all_operations(dut: Dut) -> None:
 @cocotb.test()
 async def comparison_boundary_benchmark(dut: Dut) -> None:
     """Case 3: comparison-focused boundary and randomized regression vectors."""
-    dut.clk.value = 0
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
 
     # Signed boundaries, unsigned boundaries, equality, and overflow-sensitive pairs.

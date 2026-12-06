@@ -2,8 +2,8 @@
 `timescale 1ns / 1ps
 `include "potados.sv"
 module potados_sim_top #(
-    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0000,
-    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h7fff
+    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0800,
+    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h09ff
 )(
     input logic clk,
     input logic reset,

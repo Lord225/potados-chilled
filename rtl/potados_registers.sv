@@ -5,7 +5,9 @@
 `include "potados_common.sv"
 
 
-module potados_registers  (
+module potados_registers #(
+    parameter logic [15:0] RESET_SP = 16'h0800
+) (
     input logic        clk,
     input logic        reset,
 
@@ -21,7 +23,7 @@ module potados_registers  (
 
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
-            regs.SP <= 16'h0000;
+            regs.SP <= RESET_SP;
             regs.R2 <= 16'h0000;
             regs.R3 <= 16'h0000;
             regs.R4 <= 16'h0000;
@@ -29,7 +31,6 @@ module potados_registers  (
             regs.R6 <= 16'h0000;
             regs.R7 <= 16'h0000;
         end else begin
-
             // Write to register
             if (write_request.write_enable) begin
                 case (write_request.write_address)

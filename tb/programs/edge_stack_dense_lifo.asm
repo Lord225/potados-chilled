@@ -9,7 +9,7 @@ POP R4
 POP R5
 
 ; Also exercise SP-relative memory after SP has returned to its initial value.
-LLI R6, 0xA5
+LI R6, 0xA5
 STSP R6, -1
 LDSP R7, -1
 HALT

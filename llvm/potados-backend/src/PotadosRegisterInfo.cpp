@@ -19,7 +19,7 @@ PotadosRegisterInfo::getCalleeSavedRegs(const MachineFunction *) const {
 }
 BitVector PotadosRegisterInfo::getReservedRegs(const MachineFunction &) const {
   BitVector R(getNumRegs());
-  for (MCRegister Reg : {Potados::ZERO, Potados::SP, Potados::R6, Potados::R7})
+  for (MCRegister Reg : {Potados::ZERO, Potados::SP, Potados::R6})
     R.set(Reg);
   return R;
 }
@@ -35,7 +35,7 @@ bool PotadosRegisterInfo::eliminateFrameIndex(MachineBasicBlock::iterator II,
   auto &MI = *II;
   const auto &MFI = MI.getMF()->getFrameInfo();
   int FI = MI.getOperand(FIOperandNum).getIndex();
-  int64_t Offset = MFI.getObjectOffset(FI) + MFI.getStackSize() +
+  int64_t Offset = MFI.getObjectOffset(FI) - int64_t(MFI.getStackSize()) +
                    MI.getOperand(FIOperandNum + 1).getImm();
   unsigned Opcode;
   switch (MI.getOpcode()) {
@@ -57,6 +57,8 @@ bool PotadosRegisterInfo::eliminateFrameIndex(MachineBasicBlock::iterator II,
   MI.setDesc(MI.getMF()->getSubtarget().getInstrInfo()->get(Opcode));
   MI.getOperand(FIOperandNum).ChangeToImmediate(Offset);
   MI.removeOperand(FIOperandNum + 1);
+  if (Opcode == Potados::LDsp || Opcode == Potados::STsp)
+    MI.addImplicitDefUseOperands(*MI.getMF());
   return false;
 }
 Register PotadosRegisterInfo::getFrameRegister(const MachineFunction &) const {

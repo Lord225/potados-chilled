@@ -1,39 +1,62 @@
-# potados-chilled
+# POTADOS Chilled
 
-Simple FPGA starter project for the Tang Nano 20K, using OSS CAD Suite and cocotb.
+A 16-bit CPU for Minecraft redstone, with SystemVerilog for the FPGA and
+simulator. There’s an assembler, a small C compiler, and a debugger that runs
+the RTL. The [instruction set](potados_spec.md) has the encodings.
 
-The importable POTADOS assembler and its CLI live in [`asm/`](asm/README.md).
-The [LLVM backend, C runtime, examples, and debugger](llvm/README.md) live in
-[`llvm/`](llvm/). They share this project's assembler and CPU RTL.
+## Build and test
 
-```sh
-uv run --project asm potados-asm program.asm -o rom.hex
-uv run --project asm potados-asm program.asm --format annotated-hex
-```
-
-`btn1` increments the six-bit counter; `btn2` resets it. The counter value is shown on `led[5:0]`.
+Install uv and just. Put the OSS CAD Suite tools on your PATH for Verilator and
+FPGA builds. Run this from the repo root.
 
 ```sh
-just test   # Run cocotb tests with Verilator
-just        # Synthesize, place-and-route, and package top.fs
-just flash  # Build and flash a connected Tang Nano 20K
+uv sync
+just test
+just build
 ```
 
-Compile and run freestanding C:
+VS Code uses the root `.venv`. Ruff handles Python formatting and imports.
+Run `uv run ruff check` and `uv run basedpyright` from the root to check them.
+
+`just assemble` makes `build/rom.hex` from `demo.asm`. The FPGA recipe uses the
+Tang Nano 9K constraints and writes `build/top.fs`. Use `just program` to load
+it or `just flash` to write it to flash.
+
+## Run a program
 
 ```sh
-git submodule update --init llvm/llvm-project
-python3 llvm/scripts/build.py all
-uv run --project llvm python llvm/scripts/compile.py llvm/examples/src/sample.c -o build/sample.asm -O2
-uv run --project llvm python llvm/scripts/run.py run build/sample.asm
-uv run --project llvm python llvm/scripts/run.py debug build/sample.asm
+just assemble
+just llvm-run build/rom.hex
 ```
 
-The sample returns 42 in R2. The native C frontend uses 16-bit addressable words,
-16-bit integers and pointers, and `sizeof(int) == 1`. Pointer increments advance
-one word: `io[1]` from address `0x8000` accesses `0x8001`. The backend expands
-full 16-bit multiplication using the native unsigned 8×8→16 multiplier. See the [ISA](potados_spec.md) and
-[compiler ABI](llvm/docs/abi.md) for the memory and calling conventions.
-Execution and debugging use cocotb and Verilator running the CPU in `rtl/potados.sv`.
-The simulator wrapper exposes the real pipeline and memory state; stepping
-advances clock cycles.
+For C, install Clang, CMake and a C++ compiler, then build the backend.
+
+```sh
+just llvm-build-backend
+just llvm-example sample
+just llvm-run llvm/examples/build/sample.asm
+```
+
+The sample returns 42 in R2. The compiler build and calling convention are
+in the [LLVM README](llvm/README.md). Debugger commands are in the
+[emulator README](llvm/potados-emulator/README.md).
+
+## Minecraft ROMs
+
+```sh
+just schematic demo.asm demo.schem
+```
+
+For Redstonefun uploads, copy `.env.example` to `.env` and set
+`REDSTONEFUN_NICK` and `REDSTONEFUN_PASSWORD`.
+
+```sh
+just asm-upload demo.asm
+just c-upload llvm/examples/src/sorting/quicksort.c
+```
+
+C uploads are for self-contained programs and default to `-Oz`. Pass
+`-O3` after the source to override it. The upload prints the Minecraft
+`/schem load` command. C uploads leave the assembly, IR, and schematic in
+`build/c-upload/`. See the [assembler README](asm/README.md) for ROM layout
+overrides and direct CLI use.

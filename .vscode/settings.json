@@ -6,31 +6,13 @@
     "*.cst": "plaintext"
   },
   "cSpell.enabled": false,
-  "files.watcherExclude": {
-    "**/llvm/llvm-project/**": true,
-    "**/llvm/build/**": true
-  },
-  "search.exclude": {
-    "llvm/llvm-project": true,
-    "llvm/build": true
-  },
-  "python.analysis.exclude": ["llvm/llvm-project", "llvm/build", "build"],
-  "basedpyright.analysis.exclude": ["llvm/llvm-project", "llvm/build", "build"],
-  "terminal.integrated.profiles.linux": {
-    "zsh": {
-      "path": "/bin/zsh",
-      "args": ["-l", "-c", "source /home/lord225/oss-cad-suite/environment && exec /bin/zsh -i"]
-    },
-    "bash": {
-      "path": "/bin/bash",
-      "args": ["-l", "-c", "source /home/lord225/oss-cad-suite/environment && exec /bin/bash -i"]
-    }
-  },
-  "terminal.integrated.defaultProfile.linux": "zsh",
   "editor.formatOnSave": true,
   "verilog.formatting.veribleVerilogFormatter.path": "/usr/bin/verible-verilog-format",
   "verilog.formatting.veribleVerilogFormatter.arguments": "--indentation_spaces=4",
-  "python.testing.pytestArgs": ["-ra", "-q"],
+  "python.testing.pytestArgs": [
+    "-ra",
+    "-q"
+  ],
   "python.testing.pytestPath": "${workspaceFolder}/.venv/bin/pytest",
   "python.envFile": "${workspaceFolder}/.vscode/oss-cad.env",
   "python.testing.autoTestDiscoverOnSaveEnabled": true,
@@ -38,11 +20,28 @@
   "python.testing.pytestEnabled": true,
   "python.languageServer": "None",
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
-  "python.pythonPath": "${workspaceFolder}/.venv/bin/python",
-  "basedpyright.analysis.extraPaths": [
-    "./tb",
-    "./asm/src",
-    "./llvm/potados-emulator/src",
-    "./llvm/potados-frontend/src"
-  ]
+  "files.watcherExclude": {
+    "**/llvm/llvm-project/**": true,
+    "**/llvm/build/**": true,
+    "**/scraps/**": true
+  },
+  "search.exclude": {
+    "llvm/llvm-project": true,
+    "llvm/build": true,
+    "scraps": true
+  },
+  "cmake.sourceDirectory": "${workspaceFolder}/llvm/potados-backend",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.codeActionsOnSave": {
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "terminal.integrated.env.linux": {
+    "PATH": "${env:HOME}/oss-cad-suite/bin:${env:PATH}",
+    "VERILATOR_ROOT": "${env:HOME}/oss-cad-suite/share/verilator",
+    "GHDL_PREFIX": "${env:HOME}/oss-cad-suite/lib/ghdl",
+    "PYTHONHOME": null,
+    "VIRTUAL_ENV": null
+  }
 }

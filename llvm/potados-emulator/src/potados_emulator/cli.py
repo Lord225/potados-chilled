@@ -1,16 +1,18 @@
 """Batch execution and a terminal debugger for the cocotb/Verilator wrapper."""
+
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
 import json
-from pathlib import Path
 import shlex
 import sys
+from contextlib import ExitStack
+from pathlib import Path
 from typing import TextIO
 
-from potados_asm import AssemblerError
-from .core import CPU, EmulatorError, REGISTER_NAMES, decode, load_program
+from potados_asm import AssemblerError, AssemblyResult
+
+from .core import CPU, REGISTER_NAMES, EmulatorError, decode, load_program
 
 
 def _number(text: str) -> int:
@@ -25,7 +27,9 @@ def _address(cpu: CPU, text: str) -> int:
 
 
 def _registers(cpu: CPU) -> str:
-    return " ".join(f"{name}={value:04X}" for name, value in zip(REGISTER_NAMES, cpu.registers))
+    return " ".join(
+        f"{name}={value:04X}" for name, value in zip(REGISTER_NAMES, cpu.registers)
+    )
 
 
 def _halt(cpu: CPU) -> str:
@@ -57,11 +61,19 @@ def debug(
     """Pause and clock the real RTL; step counts are clock cycles."""
     if max_steps is not None:
         max_cycles = max_steps
-    stdin = sys.stdin if stdin is None else stdin
+    if stdin is None:
+        stdin = sys.stdin
+    if stdin is None:
+        raise EmulatorError("debugger requires an input stream")
     stdout = sys.stdout if stdout is None else stdout
     breakpoints: set[int] = set()
-    print("POTADOS RTL debugger (cocotb/Verilator). 'help' lists commands.", file=stdout)
-    print("Step advances clock cycles; fetch breakpoints do not drain the pipeline.", file=stdout)
+    print(
+        "POTADOS RTL debugger (cocotb/Verilator). 'help' lists commands.", file=stdout
+    )
+    print(
+        "Step advances clock cycles; fetch breakpoints do not drain the pipeline.",
+        file=stdout,
+    )
     print(_location(cpu), file=stdout)
     while True:
         print("potados> ", end="", file=stdout, flush=True)
@@ -79,7 +91,7 @@ def debug(
                 print(
                     "step [N] | cycle [N]    clock N RTL cycles\n"
                     "continue | break ADDRESS/SYMBOL | delete [ADDRESS/SYMBOL]\n"
-                    "registers | set REGISTER VALUE | memory EVEN_BYTE_ADDRESS [WORDS]\n"
+                    "registers | set REGISTER VALUE | memory WORD_ADDRESS [WORDS]\n"
                     "write ADDRESS VALUE | disassemble [ADDRESS [COUNT]] | io\n"
                     "dump PATH | quit\n"
                     "Numbers use decimal or 0xHEX. Addresses are physical words.\n"
@@ -104,22 +116,32 @@ def debug(
                     else:
                         before = cpu.cycles
                         cpu.tick(count)
-                        print(f"Advanced {cpu.cycles - before} clock cycles.", file=stdout)
+                        print(
+                            f"Advanced {cpu.cycles - before} clock cycles.", file=stdout
+                        )
                 print(_halt(cpu) if cpu.halted else _location(cpu), file=stdout)
             elif command in {"c", "continue", "run"}:
                 if operands:
                     raise ValueError("continue takes no operands")
                 cpu.run(
-                    max_cycles=max_cycles, breakpoints=breakpoints,
+                    max_cycles=max_cycles,
+                    breakpoints=breakpoints,
                     ignore_current_breakpoint=True,
                 )
-                print(_halt(cpu) if cpu.halted else f"Breakpoint: {_location(cpu)}", file=stdout)
+                print(
+                    _halt(cpu) if cpu.halted else f"Breakpoint: {_location(cpu)}",
+                    file=stdout,
+                )
             elif command in {"b", "break"}:
                 if operands:
                     if len(operands) != 1:
                         raise ValueError("break expects one address or symbol")
                     breakpoints.add(_address(cpu, operands[0]))
-                print("Breakpoints: " + ", ".join(f"0x{a:04X}" for a in sorted(breakpoints)), file=stdout)
+                print(
+                    "Breakpoints: "
+                    + ", ".join(f"0x{a:04X}" for a in sorted(breakpoints)),
+                    file=stdout,
+                )
             elif command in {"d", "delete"}:
                 if len(operands) > 1:
                     raise ValueError("delete expects at most one address or symbol")
@@ -129,8 +151,11 @@ def debug(
                     breakpoints.clear()
             elif command in {"r", "regs", "registers"}:
                 print(_registers(cpu), file=stdout)
-                print(f"fetch PC={cpu.pc:04X} cycles={cpu.cycles} halted={cpu.halted} "
-                      f"halt_message={cpu.halt_message_name}", file=stdout)
+                print(
+                    f"fetch PC={cpu.pc:04X} cycles={cpu.cycles} halted={cpu.halted} "
+                    f"halt_message={cpu.halt_message_name}",
+                    file=stdout,
+                )
             elif command == "set":
                 if len(operands) != 2:
                     raise ValueError("set expects REGISTER VALUE")
@@ -174,24 +199,65 @@ def debug(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run or debug POTADOS programs using cocotb and Verilator")
+    parser = argparse.ArgumentParser(
+        description="Run or debug POTADOS programs using cocotb and Verilator"
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in ("run", "debug"):
         sub = subparsers.add_parser(command)
-        sub.add_argument("program", type=Path, help=".asm/.s, readmemh .hex, or big-endian .bin")
-        sub.add_argument("--entry", help="initial fetch symbol or physical word address (default: 0)")
-        sub.add_argument("--initial-sp", type=_number, default=0, help="initial physical word SP; startup code may overwrite it")
-        sub.add_argument("--ram-low", type=_number, default=0)
-        sub.add_argument("--ram-high", type=_number, default=0x7FFF)
-        sub.add_argument("--max-cycles", "--max-steps", dest="max_cycles", type=int, default=1_000_000,
-                         help="maximum RTL clock cycles; --max-steps is a compatibility alias")
-        sub.add_argument("--input", action="append", default=[], metavar="ADDRESS=VALUE", help="initialize an MMIO input value")
-        sub.add_argument("--waves", nargs="?", const=True, default=False, type=Path, metavar="PATH",
-                         help="record RTL waveforms; optionally copy the waveform to PATH")
-        sub.add_argument("--dump-state", type=Path, help="dump real RTL registers, fetch PC, cycle count, and MMIO as JSON")
-        sub.add_argument("--dump-ram", type=Path, help="dump nonzero RTL RAM words keyed by native word address")
+        sub.add_argument(
+            "program", type=Path, help=".asm/.s, readmemh .hex, or big-endian .bin"
+        )
+        sub.add_argument(
+            "--entry", help="initial fetch symbol or physical word address (default: 0)"
+        )
+        sub.add_argument(
+            "--initial-sp",
+            type=_number,
+            help="initial physical word SP; startup code may overwrite it",
+        )
+        sub.add_argument("--ram-low", type=_number, default=0x0800)
+        sub.add_argument("--ram-high", type=_number, default=0x09FF)
+        sub.add_argument(
+            "--max-cycles",
+            "--max-steps",
+            dest="max_cycles",
+            type=int,
+            default=1_000_000,
+            help="maximum RTL clock cycles; --max-steps is a compatibility alias",
+        )
+        sub.add_argument(
+            "--input",
+            action="append",
+            default=[],
+            metavar="ADDRESS=VALUE",
+            help="initialize an MMIO input value",
+        )
+        sub.add_argument(
+            "--waves",
+            nargs="?",
+            const=True,
+            default=False,
+            type=Path,
+            metavar="PATH",
+            help="record RTL waveforms; optionally copy the waveform to PATH",
+        )
+        sub.add_argument(
+            "--dump-state",
+            type=Path,
+            help="dump real RTL registers, fetch PC, cycle count, and MMIO as JSON",
+        )
+        sub.add_argument(
+            "--dump-ram",
+            type=Path,
+            help="dump nonzero RTL RAM words keyed by native word address",
+        )
         if command == "run":
-            sub.add_argument("--trace", metavar="PATH", help="real clock-cycle trace as JSONL; '-' writes to stdout")
+            sub.add_argument(
+                "--trace",
+                metavar="PATH",
+                help="real clock-cycle trace as JSONL; '-' writes to stdout",
+            )
     return parser
 
 
@@ -204,8 +270,14 @@ def run(argv: list[str] | None = None) -> int:
         if args.max_cycles < 1:
             raise ValueError("max-cycles must be positive")
         program = load_program(args.program)
-        symbols = program.symbols if hasattr(program, "symbols") else {}
-        pc = symbols[args.entry] if args.entry in symbols else _number(args.entry) if args.entry else 0
+        symbols = program.symbols if isinstance(program, AssemblyResult) else {}
+        pc = (
+            symbols[args.entry]
+            if args.entry in symbols
+            else _number(args.entry)
+            if args.entry
+            else 0
+        )
         if not 0 <= pc <= 0xFFFF:
             raise ValueError("entry address must be in 0..65535")
         inputs: dict[int, int] = {}
@@ -213,25 +285,48 @@ def run(argv: list[str] | None = None) -> int:
             address_text, separator, value_text = assignment.partition("=")
             if not separator:
                 raise ValueError("input must have form ADDRESS=VALUE")
-            address = symbols[address_text] if address_text in symbols else _number(address_text)
+            address = (
+                symbols[address_text]
+                if address_text in symbols
+                else _number(address_text)
+            )
             if not 0 <= address <= 0xFFFF:
                 raise ValueError("MMIO input address must be in 0..65535")
             if args.ram_low <= address <= args.ram_high:
                 raise ValueError("input address must be outside the RAM window")
             inputs[address] = _number(value_text) & 0xFFFF
-        cpu = CPU(program, pc=pc, initial_sp=args.initial_sp, ram_low=args.ram_low,
-                  ram_high=args.ram_high, io=inputs, waves=args.waves)
+        cpu = CPU(
+            program,
+            pc=pc,
+            initial_sp=args.initial_sp,
+            ram_low=args.ram_low,
+            ram_high=args.ram_high,
+            io=inputs,
+            waves=args.waves,
+        )
         if args.command == "debug":
             debug(cpu, max_cycles=args.max_cycles)
         else:
             with ExitStack() as stack:
                 stream = None
                 if args.trace:
-                    stream = sys.stdout if args.trace == "-" else stack.enter_context(open(args.trace, "w", encoding="utf-8"))
-                trace = (lambda event: print(json.dumps(event.to_dict()), file=stream)) if stream else None
+                    stream = (
+                        sys.stdout
+                        if args.trace == "-"
+                        else stack.enter_context(
+                            open(args.trace, "w", encoding="utf-8")
+                        )
+                    )
+                trace = (
+                    (lambda event: print(json.dumps(event.to_dict()), file=stream))
+                    if stream
+                    else None
+                )
                 cpu.run(max_cycles=args.max_cycles, trace=trace)
-            print(f"{_halt(cpu)} after {cpu.cycles} clock cycles; {_registers(cpu)}",
-                  file=sys.stderr if args.trace == "-" else sys.stdout)
+            print(
+                f"{_halt(cpu)} after {cpu.cycles} clock cycles; {_registers(cpu)}",
+                file=sys.stderr if args.trace == "-" else sys.stdout,
+            )
     except (AssemblerError, EmulatorError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         exit_code = 1

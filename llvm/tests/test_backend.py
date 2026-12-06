@@ -6,13 +6,13 @@ shared driver also requests LLVM's machine instruction verifier.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 import pytest
-
 from potados_asm import assemble_file
+from potados_emulator import CPU
 
 
 @dataclass(frozen=True)
@@ -197,14 +197,57 @@ PROGRAMS = (
 def test_compiled_program_behavior(
     compile_program: Callable[..., Path], tmp_path: Path, program: Program, opt: str,
 ) -> None:
-    from potados_emulator import CPU
-
     output = compile_program(program.source, tmp_path, opt=opt, runtime=program.runtime, name=program.name)
     assembly = assemble_file(output)
     with CPU(assembly) as cpu:
         cpu.run(max_cycles=4_000_000)
         assert cpu.halted
+        assert cpu.halt_message_name == "SHUT", f"Unexpected halt message: {output}"
         assert cpu.registers[2] == program.expected & 0xFFFF, (
             f"{program.name} -{opt}: R2=0x{cpu.registers[2]:04X}, expected 0x{program.expected & 0xFFFF:04X}; assembly: {output}"
         )
-        assert cpu.registers[1] == 0x7F00, f"Stack pointer was not restored: {output}"
+        assert cpu.registers[1] == 0x0800, f"Stack pointer was not restored: {output}"
+
+
+@pytest.mark.parametrize("opt", ["O0", "O3"])
+def test_binary16_dot_product(compile_program, tmp_path, opt):
+    asm = compile_program("""
+        _Static_assert(sizeof(float) == 1, "float occupies one native word");
+        _Static_assert(__SIZEOF_FLOAT__ == sizeof(float), "native float size");
+        float a[] = {1.5f, -2.0f, __FLT_DENORM_MIN__, -0.0f};
+        float b[] = {2, 4, 6, 8};
+        volatile float result;
+        __attribute__((noinline)) float dot_product(float *x, float *y, int n) {
+            float sum = 0;
+            for (int i = 0; i < n; ++i)
+                sum += x[i] * y[i];
+            return sum;
+        }
+        int main(void) {
+            result = dot_product(a, b, 4);
+            return 0;
+        }
+    """, tmp_path, opt=opt)
+    program = assemble_file(asm)
+    listing = {item.address: item.source.split()[0].upper() for item in program.listing}
+    executed = []
+    with CPU(program) as cpu:
+        cpu.run(max_cycles=10000, trace=lambda e: executed.append(listing[e.execute_pc])
+                if e.execute_valid else None)
+        assert cpu.halted and cpu.registers[1:3] == [0x0800, 0]
+        base = program.symbols["a"]
+        assert list(cpu.ram[base:base + 4]) == [0x3e00, 0xc000, 1, 0x8000]
+        base = program.symbols["b"]
+        assert list(cpu.ram[base:base + 4]) == [0x4000, 0x4400, 0x4600, 0x4800]
+    assert [op for op in executed if op in {"FMUL", "FADD"}] == ["FMUL", "FADD"] * 4
+
+
+def test_binary16_arithmetic_and_conversions(compile_program, tmp_path):
+    asm = compile_program("""
+        float scale(int x, float y) { return ((float)x - y) / 2.0f; }
+        int signed_result(float x) { return (int)x; }
+        unsigned unsigned_result(float x) { return (unsigned)x; }
+        int main(void) { return 0; }
+    """, tmp_path, opt="O3")
+    opcodes = {entry.source.split()[0].upper() for entry in assemble_file(asm).listing}
+    assert {"ITOF", "FSUB", "FDIV", "FTOI", "FTOU"} <= opcodes

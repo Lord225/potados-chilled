@@ -11,7 +11,7 @@ protected:
 
 public:
   PotadosFrameLowering()
-      : TargetFrameLowering(StackGrowsDown, Align(2), 0, Align(2)) {}
+      : TargetFrameLowering(StackGrowsUp, Align(2), 0, Align(2)) {}
 
   void emitPrologue(MachineFunction &MF, MachineBasicBlock &MBB) const override;
   void emitEpilogue(MachineFunction &MF, MachineBasicBlock &MBB) const override;

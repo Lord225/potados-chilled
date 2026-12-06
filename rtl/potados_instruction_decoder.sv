@@ -51,8 +51,12 @@ module potados_instruction_decoder(
         input logic [15:0] instruction
     );
         extract_immediate_6 = {
-            instruction[6], instruction[7], instruction[8],
-            instruction[9], instruction[10], instruction[11]
+            instruction[6],
+            instruction[7],
+            instruction[8],
+            instruction[9],
+            instruction[10],
+            instruction[11]
         };
     endfunction
 
@@ -65,37 +69,35 @@ module potados_instruction_decoder(
         };
     endfunction
 
-    function automatic logic[15:0] se_5_bit_immediate(
-        input logic [4:0] immediate
-    );
-        se_5_bit_immediate = {
-            {11{immediate[4]}},
-            immediate
-        };
-    endfunction
-    
-    function automatic logic[4:0] extract_immediate_5(
-        input logic [15:0] instruction
-    );
-        extract_immediate_5 = {
-            instruction[7], instruction[8], instruction[9],
-            instruction[10], instruction[11]
-        };
-    endfunction
-
     function automatic logic[7:0] extract_immediate_8(
         input logic [15:0] instruction
     );
         extract_immediate_8 = {
-            instruction[4], instruction[5], instruction[6], instruction[7],
-            instruction[8], instruction[9], instruction[10], instruction[11]
+            instruction[4],
+            instruction[5],
+            instruction[6],
+            instruction[7],
+            instruction[8],
+            instruction[9],
+            instruction[10],
+            instruction[11]
         };
     endfunction
 
     function automatic logic[15:0] se_8_bit_immediate(
         input logic [7:0] immediate
     );
-        se_8_bit_immediate = {{8{immediate[7]}}, immediate};
+        se_8_bit_immediate = {
+            {8{immediate[7]}},
+            immediate
+        };
+    endfunction
+
+    function automatic logic[15:0] extract_jump_target(
+        input logic [15:0] instruction
+    );
+        for (integer bit_index = 0; bit_index < 16; bit_index = bit_index + 1)
+            extract_jump_target[bit_index] = instruction[15 - bit_index];
     endfunction
 
     // This function is supposed to decode the instruction and return a decoded_instruction_t struct. 
@@ -124,13 +126,11 @@ module potados_instruction_decoder(
             OP_SET: begin
                 decoded.dst = extract_dst(instruction_low);
             end
-            OP_SH: begin
+            OP_SH, OP_ASH: begin
                 decoded.dst = extract_sdp(instruction_low);
-                decoded.immediate = se_5_bit_immediate(extract_immediate_5(instruction_low));
-            end
-            OP_ASH: begin
-                decoded.dst = extract_sdp(instruction_low);
-                decoded.immediate = se_5_bit_immediate(extract_immediate_5(instruction_low));
+                decoded.immediate = {12'b0, instruction_low[8], instruction_low[9], instruction_low[10], instruction_low[11]};
+                if (instruction_low[7:6] == 2'b01)
+                    decoded.immediate = -decoded.immediate;
             end
             OP_ADDI: begin
                 decoded.dst = extract_sdp(instruction_low);
@@ -138,7 +138,10 @@ module potados_instruction_decoder(
             end
             OP_LDIMM: begin
                 decoded.dst = extract_sdp(instruction_low);
-                decoded.immediate = {8'h00, extract_immediate_8(instruction_low)};
+                if (instruction_low[3])
+                    decoded.immediate = {8'b0, extract_immediate_8(instruction_low)};
+                else
+                    decoded.immediate = se_8_bit_immediate(extract_immediate_8(instruction_low));
             end
             OP_LD: begin
                 decoded.dst = extract_sdp(instruction_low);
@@ -157,7 +160,7 @@ module potados_instruction_decoder(
                 decoded.immediate = se_8_bit_immediate(extract_immediate_8(instruction_low));
             end
             OP_CJUMP: begin
-                decoded.immediate = instruction_high;
+                decoded.immediate = extract_jump_target(instruction_high);
                 decoded.is_long = 1'b1;
                 if(high_valid) begin
                     decoded.partialy_decoded = 1'b0;
@@ -167,7 +170,7 @@ module potados_instruction_decoder(
             end
             OP_JUMP: begin
                 decoded.dst = extract_dst(instruction_low);
-                decoded.immediate = instruction_high;
+                decoded.immediate = extract_jump_target(instruction_high);
                 decoded.is_long = 1'b1;
                 if(high_valid) begin
                     decoded.partialy_decoded = 1'b0;
@@ -180,6 +183,10 @@ module potados_instruction_decoder(
             end
             OP_JUMP_REG: begin
                 decoded.dst = extract_dst(instruction_low);
+                if (decoded.op_secondary == 3'b010) begin // JALR + dummy word
+                    decoded.is_long = 1'b1;
+                    decoded.partialy_decoded = !high_valid;
+                end
             end
             OP_FPU: begin
                 decoded.dst = extract_dst(instruction_low);
@@ -236,9 +243,6 @@ module potados_decode_stage(
 
     output register_read_request_t  register_read_request,
     input register_read_response_t  register_read_response,
-    // Kept only while the old decoder-case call sites are simplified. It is
-    // no longer consulted for normal-register hazards.
-    // input register_status_t         register_status,
 
     // The execute result is the youngest in-flight producer, followed by the
     // registered memory and writeback stages.
@@ -418,19 +422,26 @@ module potados_decode_stage(
         // combinational register-file read ports.
         case (decoded_instruction.op_primary)
             OP_ALU, OP_SET, OP_CJUMP, OP_FPU: begin
-                source_a_used = 1'b1;
-                source_b_used = !((decoded_instruction.op_primary == OP_FPU &&
-                                  decoded_instruction.op_secondary >= 3'b101) ||
-                                 (decoded_instruction.op_primary == OP_ALU &&
-                                  decoded_instruction.op_secondary == 3'b110));
+                source_a_used = !(decoded_instruction.op_primary == OP_ALU &&
+                                  decoded_instruction.op_secondary == 3'b110);
+                source_b_used = !(decoded_instruction.op_primary == OP_FPU &&
+                                  decoded_instruction.op_secondary >= 3'b101);
             end
             OP_SH, OP_ASH: begin
+                source_a_address = decoded_instruction.src_b;
                 source_a_used = 1'b1;
+            end
+            OP_LD: begin
+                source_a_address = decoded_instruction.src_b;
+                source_a_used = 1'b1;
+            end
+            OP_ADDI: begin
+                source_b_address = decoded_instruction.src_a;
                 source_b_used = 1'b1;
             end
-            OP_LD: source_b_used = 1'b1;
-            OP_ADDI: source_a_used = 1'b1;
             OP_ST: begin
+                source_a_address = decoded_instruction.src_b;
+                source_b_address = decoded_instruction.src_a;
                 source_a_used = 1'b1;
                 source_b_used = 1'b1;
             end
@@ -439,19 +450,22 @@ module potados_decode_stage(
                 source_a_used = 1'b1;
             end
             OP_STSP: begin
-                source_b_address = 3'b001;
+                source_a_address = 3'b001;
+                source_b_address = decoded_instruction.src_a;
                 source_a_used = 1'b1;
                 source_b_used = 1'b1;
             end
             OP_STACK: begin
-                source_b_address = 3'b001;
-                source_b_used = decoded_instruction.op_secondary == 3'b001 ||
+                source_a_address = 3'b001;
+                source_b_address = decoded_instruction.src_a;
+                source_a_used = decoded_instruction.op_secondary == 3'b001 ||
                                 decoded_instruction.op_secondary == 3'b010;
-                source_a_used = decoded_instruction.op_secondary == 3'b001;
+                source_b_used = decoded_instruction.op_secondary == 3'b001;
             end
             OP_JUMP_REG: begin
-                if (decoded_instruction.op_secondary == 3'b001 ||
-                    decoded_instruction.op_secondary == 3'b010)
+                if (decoded_instruction.op_secondary == 3'b001)
+                    source_a_used = 1'b1;
+                if (decoded_instruction.op_secondary == 3'b010)
                     source_a_used = 1'b1;
             end
             default: ;
@@ -493,6 +507,7 @@ module potados_decode_stage(
                     execute_stage.alu_op = decode_alu_operation(decoded_instruction.op_secondary);
                     execute_stage.writeback_source = WB_ALU;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -506,6 +521,7 @@ module potados_decode_stage(
                     execute_stage.alu_op = ALU_SET;
                     execute_stage.writeback_source = WB_ALU;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -516,36 +532,10 @@ module potados_decode_stage(
 
                 OP_SH: begin
                     execute_stage.alu_op = ALU_SH;
-                    execute_stage.operand_b_value = result_b.value + decoded_instruction.immediate;
-                    execute_stage.writeback_source = WB_ALU;
-
-                    should_stall = check_should_stall(
-                        result_a, 
-                        result_b, 
-                        1'b1,
-                        1'b1
-                    );
-                end
-
-                OP_ASH: begin
-                    execute_stage.alu_op = ALU_ASH;
-                    execute_stage.operand_b_value = result_b.value + decoded_instruction.immediate;
-                    execute_stage.writeback_source = WB_ALU;
-
-                    should_stall = check_should_stall(
-                        result_a, 
-                        result_b, 
-                        1'b1,
-                        1'b1
-                    );
-                end
-
-                OP_ADDI: begin
-                    execute_stage.alu_op = ALU_ADD;
-                    execute_stage.operand_a_value = result_a.value;
                     execute_stage.operand_b_value = decoded_instruction.immediate;
                     execute_stage.writeback_source = WB_ALU;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -554,27 +544,27 @@ module potados_decode_stage(
                     );
                 end
 
-                OP_LDIMM: begin
-                    // src_b[0] is instruction bit [3], the LLI/LUI selector.
-                    // The byte is decoded_instruction.immediate[7:0].
-                    // pass-through the ALU to registers. 
-                    if (decoded_instruction.src_b[0]) begin
-                        execute_stage.operand_b_value = {decoded_instruction.immediate[7:0], 8'h00};
-                    end else begin
-                        execute_stage.operand_b_value = {8'h00, decoded_instruction.immediate[7:0]};
-                    end
-                    execute_stage.alu_op = ALU_OR;
+                OP_ASH: begin
+                    execute_stage.alu_op = ALU_ASH;
+                    execute_stage.operand_b_value = decoded_instruction.immediate;
                     execute_stage.writeback_source = WB_ALU;
-                    execute_stage.operand_a_value = 16'h0000;
+
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a];
+                    should_stall = check_should_stall(
+                        result_a, 
+                        result_b, 
+                        1'b1,
+                        1'b0
+                    );
                 end
 
-                OP_LD: begin
+                OP_ADDI: begin
                     execute_stage.alu_op = ALU_ADD;
                     execute_stage.operand_a_value = result_b.value;
                     execute_stage.operand_b_value = decoded_instruction.immediate;
-                    execute_stage.memory_op = MEMORY_LOAD;
-                    execute_stage.writeback_source = WB_MEMORY;
+                    execute_stage.writeback_source = WB_ALU;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -583,13 +573,42 @@ module potados_decode_stage(
                     );
                 end
 
+                OP_LDIMM: begin
+                    // src_b[0] is instruction bit 3, the LLI/LUI selector.
+                    // The byte value is decoded_instruction.immediate[7:0].
+                    // pass-through the ALU to registers. 
+                    if (decoded_instruction.src_b[0]) begin
+                        execute_stage.operand_b_value = {decoded_instruction.immediate[7:0], 8'h00};
+                    end else begin
+                        execute_stage.operand_b_value = decoded_instruction.immediate;
+                    end
+                    execute_stage.alu_op = ALU_OR;
+                    execute_stage.writeback_source = WB_ALU;
+                    execute_stage.operand_a_value = 16'h0000;
+                end
+
+                OP_LD: begin
+                    execute_stage.alu_op = ALU_ADD;
+                    execute_stage.operand_b_value = decoded_instruction.immediate;
+                    execute_stage.memory_op = MEMORY_LOAD;
+                    execute_stage.writeback_source = WB_MEMORY;
+
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a];
+                    should_stall = check_should_stall(
+                        result_a, 
+                        result_b, 
+                        1'b1,
+                        1'b0
+                    );
+                end
+
                 OP_ST: begin
                     execute_stage.alu_op = ALU_ADD;
-                    execute_stage.operand_a_value = result_b.value;
                     execute_stage.operand_b_value = decoded_instruction.immediate;
-                    execute_stage.memory_write_data = result_a.value;
+                    execute_stage.memory_write_data = result_b.value;
                     execute_stage.memory_op = MEMORY_STORE;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -605,6 +624,7 @@ module potados_decode_stage(
                     execute_stage.memory_op = MEMORY_LOAD;
                     execute_stage.writeback_source = WB_MEMORY;
 
+                    // should_stall = register_status.pending_write[3'b001];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -615,11 +635,12 @@ module potados_decode_stage(
 
                 OP_STSP: begin
                     execute_stage.alu_op = ALU_ADD;
-                    execute_stage.operand_a_value = result_b.value;
+                    execute_stage.operand_a_value = result_a.value;
                     execute_stage.operand_b_value = decoded_instruction.immediate;
-                    execute_stage.memory_write_data = result_a.value;
+                    execute_stage.memory_write_data = result_b.value;
                     execute_stage.memory_op = MEMORY_STORE;
 
+                    // should_stall = register_status.pending_write[3'b001] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -634,6 +655,7 @@ module potados_decode_stage(
                     execute_stage.jump_op = JUMP_CONDITIONAL;
                     execute_stage.jump_target = decoded_instruction.immediate;
 
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 
@@ -662,12 +684,13 @@ module potados_decode_stage(
                     case (decoded_instruction.op_secondary)
                         3'b001: begin // PUSH SRC
                             execute_stage.alu_op = ALU_ADD;
-                            execute_stage.operand_a_value = result_b.value;
+                            execute_stage.operand_a_value = result_a.value;
                             execute_stage.operand_b_value = 16'h0000;
-                            execute_stage.memory_write_data = result_a.value;
+                            execute_stage.memory_write_data = result_b.value;
                             execute_stage.memory_op = MEMORY_STORE;
                             execute_stage.stack_pointer_op = STACK_POINTER_INCREMENT;
 
+                            // should_stall = register_status.pending_write[3'b001] || register_status.pending_write[decoded_instruction.src_b];
                             should_stall = check_should_stall(
                                 result_a, 
                                 result_b, 
@@ -677,17 +700,18 @@ module potados_decode_stage(
                         end
                         3'b010: begin // POP DST
                             execute_stage.alu_op = ALU_ADD;
-                            execute_stage.operand_a_value = result_b.value - 16'h0001;
+                            execute_stage.operand_a_value = result_a.value - 16'h0001;
                             execute_stage.operand_b_value = 16'h0000;
                             execute_stage.memory_op = MEMORY_LOAD;
                             execute_stage.stack_pointer_op = STACK_POINTER_DECREMENT;
                             execute_stage.writeback_source = WB_MEMORY;
 
+                            // should_stall = register_status.pending_write[3'b001];
                             should_stall = check_should_stall(
                                 result_a, 
                                 result_b, 
-                                1'b0,
-                                1'b1
+                                1'b1,
+                                1'b0
                             );
                         end
                         default: begin
@@ -700,6 +724,7 @@ module potados_decode_stage(
                         3'b001: begin // JMPR SRC_A
                             execute_stage.jump_op = JUMP_ALWAYS;
                             execute_stage.jump_target = result_a.value;
+                            // should_stall = register_status.pending_write[decoded_instruction.src_b];
                             should_stall = check_should_stall(
                                 result_a, 
                                 result_b, 
@@ -711,6 +736,7 @@ module potados_decode_stage(
                             execute_stage.jump_op = JUMP_ALWAYS;
                             execute_stage.jump_target = result_a.value;
                             execute_stage.writeback_source = WB_RETURN_ADDRESS;
+                            // should_stall = register_status.pending_write[decoded_instruction.src_a];
                             should_stall = check_should_stall(
                                 result_a, 
                                 result_b, 
@@ -731,6 +757,7 @@ module potados_decode_stage(
                         execute_stage.operand_a_value = result_a.value;
                         execute_stage.operand_b_value = 16'h0000;
                     end
+                    // should_stall = register_status.pending_write[decoded_instruction.src_a] || register_status.pending_write[decoded_instruction.src_b];
                     should_stall = check_should_stall(
                         result_a, 
                         result_b, 

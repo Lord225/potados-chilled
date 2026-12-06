@@ -117,8 +117,6 @@ async def _expect(
 
 @cocotb.test()
 async def execute_stage_runs_alu_and_preserves_writeback_metadata(dut: Dut) -> None:
-    dut.clk.value = 0
-    dut.reset.value = 0
     dut.execute_stage.value = _pack_execute_stage(
         pc=0x0100,
         next_pc=0x0101,
@@ -139,8 +137,6 @@ async def execute_stage_runs_alu_and_preserves_writeback_metadata(dut: Dut) -> N
 
 @cocotb.test()
 async def execute_stage_prepares_memory_and_stack_operations(dut: Dut) -> None:
-    dut.clk.value = 0
-    dut.reset.value = 0
     dut.execute_stage.value = _pack_execute_stage(
         next_pc=0x0201,
         operand_a=0x1000,
@@ -164,8 +160,6 @@ async def execute_stage_prepares_memory_and_stack_operations(dut: Dut) -> None:
 
 @cocotb.test()
 async def execute_stage_resolves_conditional_and_unconditional_jumps(dut: Dut) -> None:
-    dut.clk.value = 0
-    dut.reset.value = 0
 
     # JL: signed 3 < 5, so the conditional jump is taken.
     dut.execute_stage.value = _pack_execute_stage(
@@ -204,8 +198,6 @@ async def execute_stage_resolves_conditional_and_unconditional_jumps(dut: Dut) -
 
 @cocotb.test()
 async def execute_stage_forwards_fpu_result_and_halt(dut: Dut) -> None:
-    dut.clk.value = 0
-    dut.reset.value = 0
     dut.execute_stage.value = _pack_execute_stage(
         next_pc=0x0401,
         dst=0b100,

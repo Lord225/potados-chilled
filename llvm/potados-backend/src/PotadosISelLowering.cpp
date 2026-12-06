@@ -1,5 +1,6 @@
 #include "PotadosISelLowering.h"
 #include "PotadosSubtarget.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -7,6 +8,10 @@
 using namespace llvm;
 static constexpr MCPhysReg ArgRegs[] = {Potados::R2, Potados::R3, Potados::R4,
                                         Potados::R5};
+// Extra argument words occupy SP-1, SP-2, ... at the call boundary.
+static int64_t stackArgumentOffset(unsigned I) {
+  return -1 - int64_t(I - std::size(ArgRegs));
+}
 static void checkABI(CallingConv::ID CC, bool VarArg) {
   if ((CC != CallingConv::C && CC != CallingConv::Fast) || VarArg)
     report_fatal_error("POTADOS supports non-variadic C/fast calls only");
@@ -127,7 +132,7 @@ SDValue PotadosTargetLowering::LowerFormalArguments(
       MRI.addLiveIn(ArgRegs[I], V);
       InVals.push_back(DAG.getCopyFromReg(Chain, DL, V, MVT::i16));
     } else {
-      int FI = MFI.CreateFixedObject(2, (I - std::size(ArgRegs)) * 2, true);
+      int FI = MFI.CreateFixedObject(2, 2 * stackArgumentOffset(I), true);
       SDValue V = DAG.getLoad(
           MVT::i16, DL, Chain, DAG.getFrameIndex(FI, MVT::i16),
           MachinePointerInfo::getFixedStack(DAG.getMachineFunction(), FI));
@@ -170,6 +175,24 @@ PotadosTargetLowering::LowerCall(CallLoweringInfo &CLI,
     CalleeName = G->getGlobal()->getName();
   else if (auto *E = dyn_cast<ExternalSymbolSDNode>(CLI.Callee))
     CalleeName = E->getSymbol();
+  unsigned FPU = StringSwitch<unsigned>(CalleeName)
+                     .Case("__potados_fadd", Potados::FADD)
+                     .Case("__potados_fsub", Potados::FSUB)
+                     .Case("__potados_fmul", Potados::FMUL)
+                     .Case("__potados_fdiv", Potados::FDIV)
+                     .Case("__potados_itof", Potados::ITOF)
+                     .Case("__potados_ftoi", Potados::FTOI)
+                     .Case("__potados_ftou", Potados::FTOU)
+                     .Default(0);
+  if (FPU) {
+    bool Unary = FPU == Potados::ITOF || FPU == Potados::FTOI || FPU == Potados::FTOU;
+    if (CLI.OutVals.size() != (Unary ? 1u : 2u) || CLI.Ins.size() != 1 ||
+        CLI.Ins[0].VT != MVT::i16 ||
+        llvm::any_of(CLI.OutVals, [](SDValue V) { return V.getValueType() != MVT::i16; }))
+      report_fatal_error("invalid POTADOS FPU operation signature");
+    InVals.emplace_back(DAG.getMachineNode(FPU, DL, MVT::i16, CLI.OutVals), 0);
+    return CLI.Chain;
+  }
   if (CalleeName == "__potados_address") {
     if (CLI.OutVals.size() != 1 || CLI.Ins.size() != 1)
       report_fatal_error("invalid POTADOS address operation signature");
@@ -214,9 +237,8 @@ PotadosTargetLowering::LowerCall(CallLoweringInfo &CLI,
     SDValue SP = DAG.getCopyFromReg(Chain, DL, Potados::SP, MVT::i16);
     Chain = SP.getValue(1);
     // The reserved LLVM call frame counts octets; its native SP counts cells.
-    SDValue Ptr = SP;
-    Ptr = DAG.getNode(ISD::ADD, DL, MVT::i16, Ptr,
-                      DAG.getConstant(I - std::size(ArgRegs), DL, MVT::i16));
+    SDValue Ptr = DAG.getNode(ISD::ADD, DL, MVT::i16, SP,
+                              DAG.getSignedConstant(stackArgumentOffset(I), DL, MVT::i16));
     Chain = DAG.getMemIntrinsicNode(
         PotadosISD::STORE_WORD, DL, DAG.getVTList(MVT::Other),
         {Chain, Ptr, CLI.OutVals[I]}, MVT::i16, MachinePointerInfo(), Align(1),
@@ -230,9 +252,8 @@ PotadosTargetLowering::LowerCall(CallLoweringInfo &CLI,
   else if (auto *E = dyn_cast<ExternalSymbolSDNode>(Callee))
     Callee = DAG.getTargetExternalSymbol(E->getSymbol(), MVT::i16);
   else {
-    // Four argument words occupy every allocatable register. Move an
-    // indirect target into the reserved link register before those glued
-    // copies, freeing its GPR. JALR reads its target before writing its link.
+    // Keep an indirect target out of R2-R5 during argument setup.
+    // JALR reads R7 as its target before writing the new link there.
     Chain = DAG.getCopyToReg(Chain, DL, Potados::R7, Callee, Glue);
     Glue = Chain.getValue(1);
     Callee = DAG.getRegister(Potados::R7, MVT::i16);

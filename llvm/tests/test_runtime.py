@@ -1,12 +1,11 @@
 """Full-width checks for compiled arithmetic runtime and native-cell memory helpers."""
 from __future__ import annotations
 
-from pathlib import Path
 import random
-from typing import Callable
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
-
 from potados_asm import AssemblyResult, assemble_file
 from potados_emulator import CPU
 
@@ -62,18 +61,18 @@ def test_compiled_64bit_division_preserves_every_result_word(
     source = f"""
         typedef unsigned long long u64;
         typedef long long i64;
-        volatile u64 unsigned_a[] = {{{unsigned_a}}};
-        volatile u64 unsigned_b[] = {{{unsigned_b}}};
-        volatile i64 signed_a[] = {{{signed_a}}};
-        volatile i64 signed_b[] = {{{signed_b}}};
-        volatile u64 unsigned_q[{count}], unsigned_r[{count}];
-        volatile i64 signed_q[{count}], signed_r[{count}];
+        /* Reuse each input pair for its two results to leave room for the
+           nested division frames on a machine with 512 native RAM words. */
+        volatile u64 unsigned_q[] = {{{unsigned_a}}}, unsigned_r[] = {{{unsigned_b}}};
+        volatile i64 signed_q[] = {{{signed_a}}}, signed_r[] = {{{signed_b}}};
         int main(void) {{
             for (unsigned short i = 0; i < {count}; ++i) {{
-                unsigned_q[i] = unsigned_a[i] / unsigned_b[i];
-                unsigned_r[i] = unsigned_a[i] % unsigned_b[i];
-                signed_q[i] = signed_a[i] / signed_b[i];
-                signed_r[i] = signed_a[i] % signed_b[i];
+                u64 a = unsigned_q[i], b = unsigned_r[i];
+                i64 x = signed_q[i], y = signed_r[i];
+                unsigned_q[i] = a / b;
+                unsigned_r[i] = a % b;
+                signed_q[i] = x / y;
+                signed_r[i] = x % y;
             }}
             return 42;
         }}
@@ -93,7 +92,7 @@ def test_compiled_64bit_division_preserves_every_result_word(
             assert read_u64(cpu, program, "signed_q", index) == quotient & MASK64, (opt, index, "signed quotient")
             assert read_u64(cpu, program, "signed_r", index) == remainder & MASK64, (opt, index, "signed remainder")
         assert cpu.registers[2] == 42
-        assert cpu.registers[1] == 0x7F00
+        assert cpu.registers[1] == 0x0800
 
 
 @pytest.mark.parametrize("opt", ["O0", "O2"])
@@ -136,7 +135,7 @@ def test_compiled_variable_wide_shifts_and_wide_return_abi(
         expected_return = ((value ^ ((other << 31) & MASK64)) + (value >> 17)) & MASK64
         assert read_u64(cpu, program, "returned") == expected_return
         assert cpu.registers[2] == 42
-        assert cpu.registers[1] == 0x7F00
+        assert cpu.registers[1] == 0x0800
 
 
 @pytest.mark.parametrize("opt", ["O0", "O2"])
@@ -178,4 +177,4 @@ def test_compiled_memory_helpers_preserve_native_cells_and_overlap(
         pointer_address = program.symbols["pointer_results"]
         assert cpu.ram[pointer_address] == 0x7F
         assert cpu.registers[2] == 42
-        assert cpu.registers[1] == 0x7F00
+        assert cpu.registers[1] == 0x0800

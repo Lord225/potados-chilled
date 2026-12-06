@@ -5,10 +5,12 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pytest
+
+from llvm.build_toolchain import configured_llvm_build
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LLVM_ROOT = PROJECT_ROOT / "llvm"
@@ -22,14 +24,16 @@ def compile_program() -> Callable[..., Path]:
     building LLVM. Set POTADOS_REQUIRE_BACKEND=1 in compiler CI to turn a missing
     toolchain into a failure rather than a skip.
     """
-    build = Path(os.environ.get("LLVM_BUILD", LLVM_ROOT / "build" / "llvm"))
-    module = Path(os.environ.get("POTADOS_MODULE", LLVM_ROOT / "build" / "potados-backend" / ("Potados.dylib" if sys.platform == "darwin" else "Potados.so")))
+    backend = Path(os.environ.get("POTADOS_BUILD", LLVM_ROOT / "build/potados-backend"))
+    module_name = "Potados.dylib" if sys.platform == "darwin" else "Potados.so"
+    module = Path(os.environ.get("POTADOS_MODULE", backend / module_name))
+    build = Path(os.environ.get("LLVM_BUILD", configured_llvm_build(module.resolve().parent)))
     missing = [str(path) for path in (build / "bin" / "llc", build / "bin" / "opt", module) if not path.is_file()]
     clang = os.environ.get("CLANG", "clang")
     if not shutil.which(clang):
         missing.append(clang)
     if missing:
-        message = "POTADOS LLVM toolchain is not built; run python3 llvm/scripts/build.py backend (missing: " + ", ".join(missing) + ")"
+        message = "POTADOS LLVM toolchain is not built; run python3 llvm/build_toolchain.py backend (missing: " + ", ".join(missing) + ")"
         if os.environ.get("POTADOS_REQUIRE_BACKEND") == "1":
             pytest.fail(message)
         pytest.skip(message)
@@ -39,7 +43,7 @@ def compile_program() -> Callable[..., Path]:
         input_path = directory / f"{name}.c"
         output_path = directory / f"{name}.asm"
         input_path.write_text(source, encoding="utf-8")
-        command = [sys.executable, str(LLVM_ROOT / "scripts" / "compile.py"), str(input_path), "-o", str(output_path), "-" + opt]
+        command = [sys.executable, "-m", "llvm.compiler.driver", str(input_path), "-o", str(output_path), "-" + opt]
         if not runtime:
             command.append("--no-runtime")
         result = subprocess.run(command, cwd=PROJECT_ROOT, text=True, capture_output=True, timeout=180)

@@ -31,7 +31,7 @@ async def _reset(dut: Dut) -> None:
     dut.stack_pointer_request.value = 0
     await _clock_cycle(dut)
     dut.reset.value = 0
-    assert _stack_pointer(dut) == 0x0000
+    assert _stack_pointer(dut) == 0x0800
 
 
 async def _set_stack_pointer(dut: Dut, value: int) -> None:

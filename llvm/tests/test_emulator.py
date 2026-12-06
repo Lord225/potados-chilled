@@ -1,27 +1,33 @@
 from __future__ import annotations
 
 import io
-from contextlib import contextmanager
 import json
 import os
 import signal
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 # Every CPU execution below launches the cached Verilated project RTL.
-
 from potados_asm import assemble
 from potados_emulator import (
-    CPU, EmulatorError, ExecutionLimitError, decode, disassemble, load_program,
+    CPU,
+    EmulatorError,
+    ExecutionLimitError,
+    FetchError,
+    decode,
+    disassemble,
+    load_program,
 )
 from potados_emulator.cli import debug, run
 
 
 @contextmanager
-def execute(source: str, **kwargs: object):
+def execute(source: str, *, io: Mapping[int, int] | None = None) -> Iterator[CPU]:
     """Execute actual potados.sv clock cycles, releasing the simulator afterward."""
-    with CPU(assemble(source), **kwargs) as cpu:
+    with CPU(assemble(source), io=io) as cpu:
         cpu.run(max_cycles=1000)
         yield cpu
 
@@ -61,62 +67,64 @@ def test_all_comparison_functions(operation: str, a: int, b: int, expected: int)
         assert cpu.registers[4] == expected
 
 
-@pytest.mark.parametrize(("operation", "value", "register_amount", "immediate", "expected"), [
-    ("SH", 0x8001, 2, -1, 0x4000),
-    ("ASH", 0x8001, 2, -1, 0xC000),
-    ("SH", 3, 0xFFFE, 1, 6),
-    ("ASH", 0x8001, 0xFFFE, 1, 2),
-    ("SH", 0xFFFF, 0, -16, 0),
-    ("ASH", 0x8000, 32, 0, 0xFFFF),
-    ("SH", 0x1234, 0xFFFF, 1, 0x1234),
-    ("SH", 0xFFFF, 0x7FFF, 1, 0),
+@pytest.mark.parametrize(("operation", "value", "immediate", "expected"), [
+    ("RSH", 0x8001, 1, 0x4000),
+    ("RASH", 0x8001, 1, 0xC000),
+    ("LSH", 3, 1, 6),
+    ("LASH", 0x8001, 1, 2),
+    ("RSH", 0xFFFF, 15, 1),
+    ("RASH", 0x8000, 15, 0xFFFF),
+    ("RSH", 0x1234, 0, 0x1234),
+    ("LSH", 0xFFFF, 15, 0x8000),
 ])
-def test_register_plus_immediate_shift_direction_and_boundaries(operation: str, value: int, register_amount: int, immediate: int, expected: int) -> None:
-    with execute(f"LI R2, {value}\nLI R3, {register_amount}\n{operation} R2, R3, {immediate}\nHALT") as cpu:
+def test_native_shift_direction_source_and_boundaries(operation: str, value: int, immediate: int, expected: int) -> None:
+    with execute(f"LI R3, {value}\n{operation} R2, R3, {immediate}\nHALT") as cpu:
         assert cpu.registers[2] == expected
 
 
-@pytest.mark.parametrize(("primary", "width"), [(2, 5), (3, 5), (4, 8), (5, 8), (6, 6), (7, 6), (8, 8), (9, 8)])
+@pytest.mark.parametrize(("primary", "width"), [(2, 4), (3, 4), (4, 8), (5, 8), (6, 6), (7, 6), (8, 8), (9, 8)])
 def test_raw_immediate_bit_weights(primary: int, width: int) -> None:
     for bit in range(width):
         word = primary << 12 | 1 << (11 - bit) | 2
+        if primary in {2, 3}:
+            word |= 0x40  # right shift direction
         instruction = decode({0: word})
         expected = 1 << bit
-        if bit == width - 1 and primary != 5:
+        if bit == width - 1 and primary not in {2, 3}:
             expected = -expected
         assert instruction.immediate == expected
 
 
 def test_immediate_loads_clear_other_half_and_signed_addition() -> None:
-    with execute("LI R2, 0xABCD\nLLI R2, 0x80\nADDI R2, -128\nLUI R3, 0xA5\nADDI R3, 127\nHALT") as cpu:
-        assert cpu.registers[2] == 0
+    with execute("LI R2, 0xABCD\nLLI R2, -128\nADDI R2, -128\nLUI R3, 0xA5\nADDI R3, 127\nHALT") as cpu:
+        assert cpu.registers[2] == 0xFF00
         assert cpu.registers[3] == 0xA57F
 
 
 def test_memory_displacements_and_separate_program_ram() -> None:
-    with execute("LI SP, 0x100\nLI R2, 0x40\nLI R3, 0xBEEF\nST R3, [R2 - 32]\nLD R4, [R2 - 32]\nST R4, [R2 + 31]\nLD R5, [R2 + 31]\nSTSP R3, -128\nLDSP R6, -128\nSTSP R3, 127\nLDSP R7, 127\nHALT") as cpu:
+    with execute("LI SP, 0x0900\nLI R2, 0x0840\nLI R3, 0xBEEF\nST R3, [R2 - 32]\nLD R4, [R2 - 32]\nST R4, [R2 + 31]\nLD R5, [R2 + 31]\nSTSP R3, -128\nLDSP R6, -128\nSTSP R3, 127\nLDSP R7, 127\nHALT") as cpu:
         assert cpu.registers[4:8] == [0xBEEF] * 4
-        assert [cpu.ram[address] for address in (0x20, 0x5F, 0x80, 0x17F)] == [0xBEEF] * 4
+        assert [cpu.ram[address] for address in (0x0820, 0x085F, 0x0880, 0x097F)] == [0xBEEF] * 4
         assert cpu.rom[0] != cpu.ram[0]
 
 
 def test_native_word_offsets_select_neighboring_ram_words() -> None:
-    source = "LI R2, 0x20\nLLI R3, 42\nLLI R4, 99\nST R3, [R2]\nST R4, [R2 + 1]\nLD R5, [R2]\nLD R6, [R2 + 1]\nHALT"
+    source = "LI R2, 0x0820\nLLI R3, 42\nLLI R4, 99\nST R3, [R2]\nST R4, [R2 + 1]\nLD R5, [R2]\nLD R6, [R2 + 1]\nHALT"
     with execute(source) as cpu:
         assert cpu.registers[5:7] == [42, 99]
-        assert cpu.ram[0x20:0x22] == (42, 99)
-        assert cpu.read(0x20) == 42 and cpu.read(0x21) == 99
-        cpu.write(0x21, 0xABCD)
-        assert cpu.read(0x21) == 0xABCD
+        assert cpu.ram[0x0820:0x0822] == (42, 99)
+        assert cpu.read(0x0820) == 42 and cpu.read(0x0821) == 99
+        cpu.write(0x0821, 0xABCD)
+        assert cpu.read(0x0821) == 0xABCD
         cpu.set_io(0x8001, 0x1234)
         assert cpu.io[0x8001] == 0x1234
 
 
 def test_push_pop_and_explicit_sp_destination_priority() -> None:
-    with execute("LI SP, 0x20\nLI R2, 0xBEEF\nPUSH R2\nPUSH SP\nPOP R3\nPOP R4\nHALT") as cpu:
-        assert cpu.registers[1] == 0x20
-        assert cpu.registers[3:5] == [0x21, 0xBEEF]
-    with execute("LI SP, 0x20\nLI R2, 0x1234\nPUSH R2\nPOP SP\nHALT") as cpu:
+    with execute("LI R2, 0xBEEF\nPUSH R2\nPUSH SP\nPOP R3\nPOP R4\nHALT") as cpu:
+        assert cpu.registers[1] == 0x0800
+        assert cpu.registers[3:5] == [0x0801, 0xBEEF]
+    with execute("LI R2, 0x1234\nPUSH R2\nPOP SP\nHALT") as cpu:
         assert cpu.registers[1] == 0x1234
 
 
@@ -126,11 +134,31 @@ def test_jump_link_destinations_and_indirect_target_aliasing() -> None:
         assert cpu.registers[5] == 2
     with execute("LI R5, target\nJALR R5, R5\nHALT\ntarget: ADDI R2, 1\nJMPR R5") as cpu:
         assert cpu.registers[2] == 1
-        assert cpu.registers[5] == 3
+        assert cpu.registers[5] == 4
+
+
+@pytest.mark.parametrize("dummy", [0x0000, 0xF004, 0xFFFF])
+def test_jalr_skips_dummy_word_and_returns_after_both_words(dummy: int) -> None:
+    program = assemble("LI R2, target\nJALR R4, R2\nreturn_address: HALT PASS\ntarget: JMPR R4")
+    words = dict(program.words)
+    words[3] = dummy
+    instruction = decode(words, 2)
+    assert instruction.words == (0xD882, dummy)
+    assert instruction.size == 2 and instruction.immediate == 0
+    with CPU(words) as cpu:
+        cpu.run(max_cycles=128)
+        assert cpu.halt_message == 2
+        assert cpu.registers[4] == program.symbols["return_address"] == 4
+
+
+def test_jalr_disassembly_requires_second_word_but_jmpr_does_not() -> None:
+    with pytest.raises(FetchError, match="missing second instruction word"):
+        decode({0: 0xD882})
+    assert decode({0: 0xD042}).size == 1
 
 
 def test_breakpoints_and_real_cycle_trace_capture() -> None:
-    program = assemble("LLI R2, 7\n" + "NOP\n" * 8 + "stop: ADDI R2, 1\nST R2, [ZERO + 16]\nHALT")
+    program = assemble("LLI R2, 7\n" + "NOP\n" * 8 + "stop: ADDI R2, 1\nSTSP R2, 16\nHALT")
     with CPU(program) as cpu:
         records = []
         cpu.run(max_cycles=1000, breakpoints={program.symbols["stop"]}, trace=records.append)
@@ -141,12 +169,12 @@ def test_breakpoints_and_real_cycle_trace_capture() -> None:
         cpu.step()
         cpu.run(max_cycles=1000, trace=records.append)
         writes = [write for event in records for write in event.memory_writes]
-        assert any(write.address == 16 and write.value == 8 and not write.io for write in writes)
+        assert any(write.address == 0x0810 and write.value == 8 and not write.io for write in writes)
         assert any(event.register_writes for event in records)
         assert any(event.fetch_accepted for event in records)
         assert any(event.execute_valid for event in records)
         assert "cycle" in json.loads(json.dumps(records[0].to_dict()))
-        assert cpu.ram[16] == 8
+        assert cpu.ram[0x0810] == 8
 
 
 def test_mmio_uses_real_rtl_read_and_write_requests() -> None:
@@ -208,7 +236,7 @@ def test_sparse_hex_and_binary_loaders(tmp_path: Path) -> None:
 
 def test_disassembler_uses_new_operand_order_and_high_destination() -> None:
     assert disassemble({0: 0x089A}) == "SUB R4, R2, R3"
-    assert disassemble({0: 0xBA80, 1: 0x1234}) == "JAL R5, 0x1234"
+    assert disassemble({0: 0xBA80, 1: 0x2C48}) == "JAL R5, 0x1234"
     assert disassemble({0: 0xCC80}) == "POP R6"
     assert disassemble({0: 0x4012}) == "ADDI R2, -128"
 
@@ -216,10 +244,10 @@ def test_disassembler_uses_new_operand_order_and_high_destination() -> None:
 def test_cli_writes_trace_and_failure_dumps(tmp_path: Path) -> None:
     program = tmp_path / "program.s"
     trace, state, ram = (tmp_path / name for name in ("trace.jsonl", "state.json", "ram.json"))
-    program.write_text("LLI R2, 42\nST R2, [ZERO + 16]\nHALT")
+    program.write_text("LLI R2, 42\nSTSP R2, 16\nHALT")
     assert run(["run", str(program), "--trace", str(trace), "--dump-state", str(state), "--dump-ram", str(ram)]) == 0
     assert json.loads(state.read_text())["registers"]["R2"] == 42
-    assert json.loads(ram.read_text())["0x0010"] == 42
+    assert json.loads(ram.read_text())["0x0810"] == 42
     records = [json.loads(line) for line in trace.read_text().splitlines()]
     assert len(records) > 3
     assert all("cycle" in event and "fetch_accepted" in event for event in records)
@@ -231,15 +259,15 @@ def test_cli_writes_trace_and_failure_dumps(tmp_path: Path) -> None:
 def test_scripted_debugger_break_clock_step_and_real_state_mutation() -> None:
     source = "LLI R2, 7\n" + "NOP\n" * 8 + "main: ADDI R2, 1\n" + "NOP\n" * 8 + "HALT"
     with CPU.from_source(source) as cpu:
-        commands = io.StringIO("break main\ncontinue\nregisters\nset R2 0x1234\nset ZERO 99\ncycle\nwrite 0x20 42\nmemory 0x20 1\ncontinue\nquit\n")
+        commands = io.StringIO("break main\ncontinue\nregisters\nset R2 0x1234\nset ZERO 99\ncycle\nwrite 0x0820 42\nmemory 0x0820 1\ncontinue\nquit\n")
         output = io.StringIO()
         debug(cpu, stdin=commands, stdout=output)
         assert cpu.halted and cpu.registers[2] == 0x1235
         assert cpu.registers[0] == 0
         assert "ZERO is read-only" in output.getvalue()
-        assert cpu.ram[0x20] == 42
+        assert cpu.ram[0x0820] == 42
         assert "Breakpoint:" in output.getvalue()
-        assert "0020: 002A" in output.getvalue()
+        assert "0820: 002A" in output.getvalue()
 
 
 def test_disassembly_round_trip_preserves_words_and_instruction_addresses() -> None:
@@ -262,10 +290,10 @@ def test_disassembly_round_trip_preserves_words_and_instruction_addresses() -> N
         SNE R4, R2, R3
         SAE R4, R2, R3
         SB R4, R2, R3
-        SH R2, R3, -16
-        ASH R4, ZERO, 15
+        LSH R2, R3, 15
+        RASH R4, ZERO, 15
         ADDI R2, -128
-        LLI R3, 0x81
+        LLI R3, -127
         LUI R4, 0xFE
         LD R5, [R2 - 32]
         ST R4, [R3 + 31]
@@ -298,7 +326,7 @@ def test_disassembly_round_trip_preserves_words_and_instruction_addresses() -> N
     while address <= max(original.words):
         instruction = decode(original.words, address)
         assert instruction.address == address
-        assert instruction.size == (2 if instruction.mnemonic.startswith("J") and instruction.mnemonic not in {"JMPR", "JALR"} else 1)
+        assert instruction.size == (2 if instruction.mnemonic.startswith("J") and instruction.mnemonic != "JMPR" else 1)
         lines.append(str(instruction))
         address += instruction.size
     assert address == max(original.words) + 1
@@ -307,7 +335,9 @@ def test_disassembly_round_trip_preserves_words_and_instruction_addresses() -> N
 
 def test_rtl_process_is_reaped_when_cpu_context_exits() -> None:
     with CPU.from_source("LLI R2, 42\nHALT") as cpu:
-        process = cpu._session._process
+        session = cpu._session
+        assert session is not None
+        process = session._process
         assert process is not None and process.poll() is None
         cpu.run(max_cycles=1000)
         assert cpu.registers[2] == 42
@@ -317,7 +347,9 @@ def test_rtl_process_is_reaped_when_cpu_context_exits() -> None:
 
 def test_rtl_process_failure_reports_error_and_still_cleans_up() -> None:
     with CPU.from_source("loop: JMP loop") as cpu:
-        process = cpu._session._process
+        session = cpu._session
+        assert session is not None
+        process = session._process
         assert process is not None and process.poll() is None
         # The worker and native Verilator executable share a private group.
         os.killpg(process.pid, signal.SIGTERM)

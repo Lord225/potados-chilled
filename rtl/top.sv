@@ -4,7 +4,7 @@
 module top #(
     // Keep the default build self-contained.  Supply another file with
     // `chparam -set ROM_FILE \"your-program.hex\" top` when needed.
-    parameter ROM_FILE = "rom.hex"
+    parameter ROM_FILE = "build/rom.hex"
 ) (
     input  logic       clk,
     input  logic       btn1,
@@ -23,8 +23,6 @@ module top #(
 
     potados #(
         .ROM_FILE(ROM_FILE),
-        .RAM_LOW_ADDRESS(16'h0000),
-        .RAM_HIGH_ADDRESS(16'h1fff),
         .ROM_SIZE(16'h1fff)
     ) potados_inst (
         .clk(clk),

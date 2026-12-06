@@ -25,8 +25,8 @@ module potados_rom #(
 endmodule
 
 module potados_ram #(
-    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0000,
-    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h7fff
+    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0800,
+    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h09ff
 ) (
     input logic        clk,
     
@@ -52,8 +52,8 @@ endmodule
 
 // Wrapper for optional future expansion of memory mapped peripherals.
 module potados_memory #(
-    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0000,
-    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h7fff
+    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0800,
+    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h09ff
 ) (
     input logic        clk,
     input logic        reset,

@@ -10,9 +10,9 @@ import pytest
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 from cocotb_tools.runner import get_runner
-from emulator import format_pipeline
+from potados_asm import assemble, assemble_file
+
 from emulator.pipeline import dump_pipeline, dump_registers, ram, register
-from potados_asm import assemble_file
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RTL_DIR = PROJECT_ROOT / "rtl"
@@ -190,7 +190,7 @@ async def halt_is_sticky_until_reset(dut: Dut) -> None:
 
 
 @cocotb.test()
-async def shifts_use_both_forwarded_registers_and_signed_immediates(dut: Dut) -> None:
+async def native_shifts_use_forwarded_data(dut: Dut) -> None:
     await _reset(dut, "edge_shift_register_immediate.asm")
     await _run_until_halt(dut, maximum_cycles=256)
     expected = [0xC000, 6, 6, 12, 2, 6, 0, 0xFFFF, 0xFFF9]
@@ -249,7 +249,7 @@ async def skipped_halt_does_not_publish_its_message(dut: Dut) -> None:
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     # JMP target; HALT ERROR; target: HALT PASS.
     rom = dut.program_memory_inst.rom_inst.memory
-    for address, word in enumerate((0xB040, 3, 0xF004, 0xF002)):
+    for address, word in enumerate((0xB040, 0xC000, 0xF004, 0xF002)):
         rom[address].value = word
     await RisingEdge(dut.clk)
     await Timer(1, unit="ns")
@@ -264,7 +264,6 @@ async def skipped_halt_does_not_publish_its_message(dut: Dut) -> None:
         raise AssertionError("CPU did not reach the target HALT PASS")
     assert int(dut.halt_message.value) == 2
 
-
 def _runner() -> Runner:
     runner = get_runner(os.getenv("SIM", "verilator"))
     shutil.rmtree(SIM_BUILD, ignore_errors=True)
@@ -273,12 +272,299 @@ def _runner() -> Runner:
         includes=[RTL_DIR],
         hdl_toplevel="potados",
         build_dir=SIM_BUILD,
-        parameters={"LOAD_ROM_FILE": 0},
+        parameters={"LOAD_ROM_FILE": 0, "RAM_LOW_ADDRESS": 0, "RAM_HIGH_ADDRESS": 0x7FFF},
         build_args=["-Wno-WIDTHTRUNC"],
         always=True,
         waves=os.getenv("WAVES", "0") in {"1", "true", "yes"},
     )
     return runner
+
+
+@cocotb.test()
+async def revised_isa_runs_through_the_full_pipeline(dut: Dut) -> None:
+    await _reset(dut, "isa_revision.asm")
+    await _run_until_halt(dut, maximum_cycles=512)
+    expected = [
+        0xED4C, 0x1A00, 0, 1, 0, 1, 1, 0,
+        0x0123, 0x2340, 0xFFF8, 0xFF00, 0xFFA5, 0xA500, 0xA4FF, 0xEDCB,
+    ]
+    for address, value in enumerate(expected):
+        assert ram(dut, address) == value, f"RAM[{address}]"
+    registers = int(dut.registers_out.value)
+    assert register(registers, 1) == 160
+    assert register(registers, 5) == 0x1235
+    assert register(registers, 6) == 0xFF80
+    assert register(registers, 7) == 0xCAFE
+
+
+async def _run_alu_self_test(dut: Dut, *, inject_failure: bool) -> None:
+    path = PROJECT_ROOT / "testfiles" / "alu_self_test.asm"
+    program = assemble_file(path)
+    assert len(path.read_text().splitlines()) <= 1000
+    assert max(program.words) < 1024
+    await _reset(dut, str(path))
+    if inject_failure:
+        # Corrupt check 4's expected ADD result, without changing the program.
+        address = program.symbols["check_add_expected"]
+        dut.program_memory_inst.rom_inst.memory[address].value = assemble("LLI R5, 17").words[0]
+
+    halt_word = None
+    halt_pc = None
+    for _ in range(4096):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        if int(dut.halt.value):
+            halt_pc = (int(dut.execute_stage.value) >> 106) & 0xFFFF
+            halt_word = program.words[halt_pc]
+        if int(dut.potados_done.value):
+            break
+    else:
+        raise AssertionError("ALU self-test did not halt within 4096 cycles")
+
+    registers = int(dut.registers_out.value)
+    assert halt_pc is not None
+    if inject_failure:
+        assert halt_word == 0xF004, "Must execute HALT ERROR on the first bad result"
+        assert halt_pc == program.symbols["check_04_error"], "Must halt beside the failing ADD check"
+        assert register(registers, 7) == 4
+        assert register(registers, 4) == 16
+        assert register(registers, 5) == 17
+    else:
+        assert halt_word == 0xF002, f"ALU self-test failed at check {register(registers, 7)}"
+        assert register(registers, 7) == 0
+
+
+@cocotb.test()
+async def alu_self_test_passes(dut: Dut) -> None:
+    await _run_alu_self_test(dut, inject_failure=False)
+
+
+@cocotb.test()
+async def alu_self_test_stops_at_first_mismatch(dut: Dut) -> None:
+    await _run_alu_self_test(dut, inject_failure=True)
+
+
+async def _run_shift_self_test(dut: Dut, *, inject_failure: bool) -> None:
+    path = PROJECT_ROOT / "testfiles" / "shifts_self_test.asm"
+    program = assemble_file(path)
+    assert len(path.read_text().splitlines()) <= 1000
+    assert max(program.words) < 512
+    amounts = {"RSH": set(), "LSH": set()}
+    for entry in program.listing:
+        mnemonic = entry.source.split()[0]
+        if mnemonic in amounts:
+            amounts[mnemonic].add(int(entry.source.rsplit(",", 1)[1]))
+        assert mnemonic not in {"RASH", "LASH", "ASH"}
+    assert amounts == {"RSH": set(range(16)), "LSH": set(range(16))}
+
+    await _reset(dut, str(path))
+    if inject_failure:
+        address = program.symbols["shift_01_expected"]
+        dut.program_memory_inst.rom_inst.memory[address].value = assemble("LLI R5, 1").words[0]
+
+    halt_word = halt_pc = None
+    for _ in range(8192):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        if int(dut.halt.value):
+            halt_pc = (int(dut.execute_stage.value) >> 106) & 0xFFFF
+            halt_word = program.words[halt_pc]
+        if int(dut.potados_done.value):
+            break
+    else:
+        raise AssertionError("Logical shift self-test did not halt within 8192 cycles")
+
+    registers = int(dut.registers_out.value)
+    assert halt_pc is not None
+    if inject_failure:
+        assert halt_word == 0xF004
+        assert halt_pc == program.symbols["shift_01_error"]
+        assert register(registers, 7) == 1
+        assert register(registers, 4) == 0
+        assert register(registers, 5) == 1
+    else:
+        assert halt_word == 0xF002, f"Logical shift self-test failed at check {register(registers, 7)}"
+        assert register(registers, 7) == 0
+
+
+@cocotb.test()
+async def logical_shift_self_test_passes(dut: Dut) -> None:
+    await _run_shift_self_test(dut, inject_failure=False)
+
+
+@cocotb.test()
+async def logical_shift_self_test_stops_at_first_mismatch(dut: Dut) -> None:
+    await _run_shift_self_test(dut, inject_failure=True)
+
+
+async def _run_branch_self_test(dut: Dut, *, failure: str) -> None:
+    path = PROJECT_ROOT / "testfiles" / "branches_self_test.asm"
+    program = assemble_file(path)
+    assert len(path.read_text().splitlines()) <= 1000
+    assert max(program.words) < 1024
+    await _reset(dut, str(path))
+    check = {"none": 0, "taken": 2, "not_taken": 3}[failure]
+    if check:
+        # Invert a required-taken JE or required-not-taken JNE, retaining its
+        # operands and original target. Either fault must halt beside its check.
+        address = program.symbols[f"branch_{check:02d}_probe"]
+        dut.program_memory_inst.rom_inst.memory[address].value = program.words[address] ^ 0x40
+
+    halt_pc = None
+    for _ in range(8192):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        if int(dut.halt.value):
+            halt_pc = (int(dut.execute_stage.value) >> 106) & 0xFFFF
+        if int(dut.potados_done.value):
+            break
+    else:
+        raise AssertionError("Branch self-test did not halt within 8192 cycles")
+
+    registers = int(dut.registers_out.value)
+    assert halt_pc is not None
+    if check:
+        assert halt_pc == program.symbols[f"branch_{check:02d}_error"]
+        assert program.words[halt_pc] == 0xF004
+        assert register(registers, 7) == check
+    else:
+        assert halt_pc == program.symbols["branches_pass"], (
+            f"Branch self-test failed at check {register(registers, 7)}, PC {halt_pc}"
+        )
+        assert program.words[halt_pc] == 0xF002
+        assert register(registers, 7) == 0
+
+
+@cocotb.test()
+async def branch_self_test_passes(dut: Dut) -> None:
+    await _run_branch_self_test(dut, failure="none")
+
+
+@cocotb.test()
+async def branch_self_test_detects_missed_taken_branch(dut: Dut) -> None:
+    await _run_branch_self_test(dut, failure="taken")
+
+
+@cocotb.test()
+async def branch_self_test_detects_wrongly_taken_branch(dut: Dut) -> None:
+    await _run_branch_self_test(dut, failure="not_taken")
+
+
+async def _run_dense_alu_self_test(dut: Dut, *, inject_failure: bool) -> None:
+    path = PROJECT_ROOT / "testfiles" / "alu_dense_self_test.asm"
+    program = assemble_file(path)
+    assert len(path.read_text().splitlines()) <= 1000
+    assert max(program.words) < 1024
+    assert not any(entry.source.split()[0].upper() == "NOP" for entry in program.listing)
+    probes = {program.symbols[f"dense_{check:02d}_probe"] for check in range(1, 65)}
+    visited = set()
+    await _reset(dut, str(path))
+    if inject_failure:
+        # First checkpoint expects R4=36. Corrupt only the independent expected
+        # constant to 37, leaving the complete dependent ALU burst unchanged.
+        address = program.symbols["dense_01_expected"]
+        dut.program_memory_inst.rom_inst.memory[address].value = assemble("LLI R5, 37").words[0]
+
+    halt_pc = None
+    for _ in range(8192):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        stage = int(dut.execute_stage.value)
+        pc = (stage >> 106) & 0xFFFF
+        if (stage >> 122) & 1 and pc in probes:
+            visited.add(pc)
+        if int(dut.halt.value):
+            halt_pc = pc
+        if int(dut.potados_done.value):
+            break
+    else:
+        raise AssertionError("Dense ALU self-test did not halt within 8192 cycles")
+
+    registers = int(dut.registers_out.value)
+    assert halt_pc is not None
+    if inject_failure:
+        assert halt_pc == program.symbols["dense_01_error"]
+        assert register(registers, 7) == 1
+        assert register(registers, 4) == 36
+        assert register(registers, 5) == 37
+        assert visited == {program.symbols["dense_01_probe"]}
+    else:
+        assert halt_pc == program.symbols["dense_pass"], (
+            f"Dense ALU self-test failed at check {register(registers, 7)}, PC {halt_pc}"
+        )
+        assert register(registers, 7) == 0
+        assert visited == probes, "Every checkpoint must execute before PASS"
+
+
+@cocotb.test()
+async def dense_alu_self_test_passes(dut: Dut) -> None:
+    await _run_dense_alu_self_test(dut, inject_failure=False)
+
+
+@cocotb.test()
+async def dense_alu_self_test_stops_at_first_mismatch(dut: Dut) -> None:
+    await _run_dense_alu_self_test(dut, inject_failure=True)
+
+
+async def _run_mul_self_test(dut: Dut, *, inject_failure: bool) -> None:
+    path = PROJECT_ROOT / "testfiles" / "mul_self_test.asm"
+    program = assemble_file(path)
+    assert len(path.read_text().splitlines()) <= 1000
+    assert max(program.words) < 1024
+    errors = {check: program.symbols[f"mul_{check:03d}_error"] for check in range(1, 101)}
+    # Each local error immediately follows the two-word JE checkpoint.
+    probes = {address - 2 for address in errors.values()}
+    visited = set()
+    await _reset(dut, str(path))
+    if inject_failure:
+        # Corrupt FE*FD at check 82 into ADD, preserving its input registers
+        # and expected product. Earlier checks must pass; later checks must stop.
+        address = errors[82] - 3
+        dut.program_memory_inst.rom_inst.memory[address].value = assemble("ADD R4, R2, R3").words[0]
+
+    halt_pc = None
+    for _ in range(8192):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        stage = int(dut.execute_stage.value)
+        pc = (stage >> 106) & 0xFFFF
+        if (stage >> 122) & 1 and pc in probes:
+            visited.add(pc)
+        if int(dut.halt.value):
+            halt_pc = pc
+        if int(dut.potados_done.value):
+            break
+    else:
+        raise AssertionError("MUL self-test did not halt within 8192 cycles")
+
+    registers = int(dut.registers_out.value)
+    assert halt_pc is not None
+    if inject_failure:
+        assert halt_pc == errors[82]
+        assert program.words[halt_pc] == 0xF004
+        assert register(registers, 7) == 82
+        assert register(registers, 2) == 0xFFFE
+        assert register(registers, 3) == 0xFFFD
+        assert register(registers, 4) == 0xFFFB
+        assert register(registers, 5) == 0xFB06
+        assert visited == {errors[check] - 2 for check in range(1, 83)}
+    else:
+        assert halt_pc == program.symbols["mul_pass"], (
+            f"MUL self-test failed at check {register(registers, 7)}, PC {halt_pc}"
+        )
+        assert program.words[halt_pc] == 0xF002
+        assert register(registers, 7) == 0
+        assert visited == probes, "All 100 checkpoints must execute before PASS"
+
+
+@cocotb.test()
+async def mul_self_test_passes(dut: Dut) -> None:
+    await _run_mul_self_test(dut, inject_failure=False)
+
+
+@cocotb.test()
+async def mul_self_test_stops_at_first_mismatch(dut: Dut) -> None:
+    await _run_mul_self_test(dut, inject_failure=True)
 
 
 @pytest.fixture(scope="module")
@@ -376,11 +662,30 @@ def test_halt_is_sticky_until_reset(edge_case_runner: Runner) -> None:
     _run_cocotb_test(edge_case_runner, "halt_is_sticky_until_reset")
 
 
-def test_shifts_use_both_forwarded_registers_and_signed_immediates(
+def test_revised_isa_runs_through_the_full_pipeline(edge_case_runner: Runner) -> None:
+    _run_cocotb_test(edge_case_runner, "revised_isa_runs_through_the_full_pipeline")
+
+
+def test_alu_self_test_passes(edge_case_runner: Runner) -> None:
+    _run_cocotb_test(edge_case_runner, "alu_self_test_passes")
+
+
+def test_alu_self_test_stops_at_first_mismatch(edge_case_runner: Runner) -> None:
+    _run_cocotb_test(edge_case_runner, "alu_self_test_stops_at_first_mismatch")
+
+
+def test_logical_shift_self_test_passes(edge_case_runner: Runner) -> None:
+    _run_cocotb_test(edge_case_runner, "logical_shift_self_test_passes")
+
+
+def test_logical_shift_self_test_stops_at_first_mismatch(edge_case_runner: Runner) -> None:
+    _run_cocotb_test(edge_case_runner, "logical_shift_self_test_stops_at_first_mismatch")
+
+def test_native_shifts_use_forwarded_data(
     edge_case_runner: Runner,
 ) -> None:
     _run_cocotb_test(
-        edge_case_runner, "shifts_use_both_forwarded_registers_and_signed_immediates"
+        edge_case_runner, "native_shifts_use_forwarded_data"
     )
 
 
@@ -394,3 +699,28 @@ def test_halt_message_is_latched_sticky_and_resettable(edge_case_runner: Runner)
 
 def test_skipped_halt_does_not_publish_its_message(edge_case_runner: Runner) -> None:
     _run_cocotb_test(edge_case_runner, "skipped_halt_does_not_publish_its_message")
+
+
+@pytest.mark.parametrize("testcase", [
+    "branch_self_test_passes",
+    "branch_self_test_detects_missed_taken_branch",
+    "branch_self_test_detects_wrongly_taken_branch",
+])
+def test_branch_self_test(edge_case_runner: Runner, testcase: str) -> None:
+    _run_cocotb_test(edge_case_runner, testcase)
+
+
+@pytest.mark.parametrize("testcase", [
+    "dense_alu_self_test_passes",
+    "dense_alu_self_test_stops_at_first_mismatch",
+])
+def test_dense_alu_self_test(edge_case_runner: Runner, testcase: str) -> None:
+    _run_cocotb_test(edge_case_runner, testcase)
+
+
+@pytest.mark.parametrize("testcase", [
+    "mul_self_test_passes",
+    "mul_self_test_stops_at_first_mismatch",
+])
+def test_mul_self_test(edge_case_runner: Runner, testcase: str) -> None:
+    _run_cocotb_test(edge_case_runner, testcase)

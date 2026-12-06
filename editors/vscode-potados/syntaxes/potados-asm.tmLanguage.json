@@ -93,7 +93,7 @@
         },
         {
           "name": "keyword.other.instruction.potados-asm",
-          "match": "(?i)\\b(?:NOP|ADD|SUB|AND|OR|XOR|NOT|MUL|SGE|SL|SE|SNE|SAE|SB|SH|ASH|ADDI|LLI|LUI|HALT)\\b"
+          "match": "(?i)\\b(?:NOP|ADD|SUB|AND|OR|XOR|NOT|MUL|SGE|SL|SE|SNE|SAE|SB|SH|ASH|RSH|LSH|RASH|LASH|ADDI|LLI|LUI|HALT|NONE|SHUT|PASS|WAIT|ERROR|BREAK|BRAKE|ASSERT)\\b"
         }
       ]
     },

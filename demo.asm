@@ -1,11 +1,11 @@
 start:
-LI SP, 0x0100
-LI R2, 0x0000
+LI SP, 0x0800
+LI R2, 0x09FA         ; six array words at the top of MC RAM
 LI R4, 0x8000
 
-LLI R3, 255
+LI R3, 255
 ST R3, [R2 + 0]
-LLI R3, 128
+LI R3, 128
 ST R3, [R2 + 1]
 LLI R3, 32
 ST R3, [R2 + 2]

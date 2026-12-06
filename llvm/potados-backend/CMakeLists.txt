@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(Potados LANGUAGES C CXX)
 
-find_package(LLVM 23 REQUIRED CONFIG)
+find_package(LLVM REQUIRED CONFIG)
 if(NOT LLVM_PACKAGE_VERSION MATCHES "^23\\.")
   message(FATAL_ERROR "The backend requires LLVM 23 at the pinned revision")
 endif()
@@ -42,6 +42,7 @@ add_llvm_library(Potados MODULE BUILDTREE_ONLY
   src/PotadosISelLowering.cpp
   src/PotadosInstrInfo.cpp
   src/PotadosMC.cpp
+  src/PotadosPromoteLocals.cpp
   src/PotadosRegisterInfo.cpp
   src/PotadosSelectionDAGInfo.cpp
   src/PotadosSubtarget.cpp

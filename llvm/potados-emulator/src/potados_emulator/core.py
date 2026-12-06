@@ -3,22 +3,31 @@
 Execution is exclusively delegated to cocotb and Verilator. The decoder below
 formats instructions for the debugger; it never changes architectural state.
 """
+
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 import json
 import tempfile
 from collections.abc import Callable, Mapping
-from typing import Any
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from potados_asm import AssemblyResult, assemble, assemble_file
+
+if TYPE_CHECKING:
+    from .rtl import RTLSession
 
 MASK = 0xFFFF
 REGISTER_NAMES = ("ZERO", "SP", "R2", "R3", "R4", "R5", "R6", "R7")
 HALT_MESSAGES = {
-    0: "No Message", 1: "SHUT", 2: "PASS", 3: "WAIT",
-    4: "ERROR", 5: "BREAK", 6: "ASSERT",
+    0: "No Message",
+    1: "SHUT",
+    2: "PASS",
+    3: "WAIT",
+    4: "ERROR",
+    5: "BREAK",
+    6: "ASSERT",
 }
 
 
@@ -72,14 +81,37 @@ class Instruction:
         r = REGISTER_NAMES
         m = self.mnemonic
         if m == "HALT":
-            return "HALT" if self.immediate == 0 else f"HALT {HALT_MESSAGES.get(self.immediate, str(self.immediate))}"
+            return (
+                "HALT"
+                if self.immediate == 0
+                else f"HALT {HALT_MESSAGES.get(self.immediate, str(self.immediate))}"
+            )
         if m == "NOP":
             return m
-        if m in {"ADD", "SUB", "AND", "OR", "XOR", "MUL", "SGE", "SL", "SE", "SNE", "SAE", "SB", "FADD", "FSUB", "FMUL", "FDIV"}:
+        if m in {
+            "ADD",
+            "SUB",
+            "AND",
+            "OR",
+            "XOR",
+            "MUL",
+            "SGE",
+            "SL",
+            "SE",
+            "SNE",
+            "SAE",
+            "SB",
+            "FADD",
+            "FSUB",
+            "FMUL",
+            "FDIV",
+        }:
             return f"{m} {r[self.dst]}, {r[self.src_a]}, {r[self.src_b]}"
-        if m in {"NOT", "ITOF", "FTOI", "FTOU", "JALR"}:
+        if m == "NOT":
+            return f"{m} {r[self.dst]}, {r[self.src_b]}"
+        if m in {"ITOF", "FTOI", "FTOU", "JALR"}:
             return f"{m} {r[self.dst]}, {r[self.src_a]}"
-        if m in {"SH", "ASH"}:
+        if m in {"RSH", "LSH", "RASH", "LASH"}:
             return f"{m} {r[self.dst]}, {r[self.src_b]}, {self.immediate}"
         if m in {"ADDI", "LLI", "LUI", "LDSP", "STSP"}:
             return f"{m} {r[self.dst]}, {self.immediate}"
@@ -105,27 +137,42 @@ def decode(program: Mapping[int, int], address: int = 0) -> Instruction:
     a, b = word & 7, (word >> 3) & 7
     words = (word,)
     immediate = 0
-    if primary in {10, 11}:
+    if primary in {10, 11} or (primary == 13 and function == 2):
         high_address = (address + 1) & MASK
         if high_address not in program:
             raise FetchError(f"missing second instruction word at PC=0x{address:04X}")
-        immediate = program[high_address]
-        words += (immediate,)
+        target_word = program[high_address]
+        words += (target_word,)
+        if primary in {10, 11}:
+            immediate = int(f"{target_word:016b}"[::-1], 2)
     mnemonic: str | None = None
     if primary == 0:
-        mnemonic = {1: "ADD", 2: "SUB", 3: "AND", 4: "OR", 5: "XOR", 6: "NOT", 7: "MUL"}.get(function)
+        mnemonic = {
+            1: "ADD",
+            2: "SUB",
+            3: "AND",
+            4: "OR",
+            5: "XOR",
+            6: "NOT",
+            7: "MUL",
+        }.get(function)
         if word == 0:
             mnemonic = "NOP"
     elif primary == 1:
-        mnemonic = {3: "SGE", 2: "SL", 5: "SE", 4: "SNE", 6: "SAE", 7: "SB"}.get(function)
+        mnemonic = {3: "SGE", 2: "SL", 5: "SE", 4: "SNE", 6: "SAE", 7: "SB"}.get(
+            function
+        )
     elif primary in {2, 3}:
-        mnemonic = "SH" if primary == 2 else "ASH"
-        dst, immediate = a, _immediate(word, 5)
+        direction = (word >> 6) & 3
+        mnemonic = (
+            {1: "RSH", 2: "LSH"} if primary == 2 else {1: "RASH", 2: "LASH"}
+        ).get(direction)
+        dst, immediate = a, _immediate(word, 4, sign=False)
     elif primary == 4:
         mnemonic, dst, immediate = "ADDI", a, _immediate(word, 8)
     elif primary == 5:
         mnemonic = "LUI" if word & 8 else "LLI"
-        dst, immediate = a, _immediate(word, 8, sign=False)
+        dst, immediate = a, _immediate(word, 8, sign=not bool(word & 8))
     elif primary in {6, 7}:
         mnemonic = "LD" if primary == 6 else "ST"
         dst, immediate = a, _immediate(word, 6)
@@ -133,7 +180,9 @@ def decode(program: Mapping[int, int], address: int = 0) -> Instruction:
         mnemonic = "LDSP" if primary == 8 else "STSP"
         dst, immediate = a, _immediate(word, 8)
     elif primary == 10:
-        mnemonic = {3: "JGE", 2: "JL", 5: "JE", 4: "JNE", 6: "JAE", 7: "JB"}.get(function)
+        mnemonic = {3: "JGE", 2: "JL", 5: "JE", 4: "JNE", 6: "JAE", 7: "JB"}.get(
+            function
+        )
     elif primary == 11:
         mnemonic = {1: "JMP", 2: "JAL"}.get(function)
     elif primary == 12:
@@ -141,12 +190,22 @@ def decode(program: Mapping[int, int], address: int = 0) -> Instruction:
     elif primary == 13:
         mnemonic = {1: "JMPR", 2: "JALR"}.get(function)
     elif primary == 14:
-        mnemonic = {1: "FADD", 2: "FSUB", 3: "FMUL", 4: "FDIV", 5: "ITOF", 6: "FTOI", 7: "FTOU"}.get(function)
+        mnemonic = {
+            1: "FADD",
+            2: "FSUB",
+            3: "FMUL",
+            4: "FDIV",
+            5: "ITOF",
+            6: "FTOI",
+            7: "FTOU",
+        }.get(function)
     elif primary == 15:
         mnemonic = "HALT"
-        immediate = word & 7
+        immediate = word & 0xFFF
     if mnemonic is None:
-        raise IllegalInstructionError(f"undefined instruction 0x{word:04X} at PC=0x{address:04X}")
+        raise IllegalInstructionError(
+            f"undefined instruction 0x{word:04X} at PC=0x{address:04X}"
+        )
     return Instruction(address, words, mnemonic, dst, a, b, immediate, function)
 
 
@@ -204,15 +263,24 @@ class TraceCycle:
             cycle=int(event.get("cycle", event.get("index", 0))),
             pc=int(event.get("pc", 0)),
             registers=tuple(event.get("registers", (0,) * 8)),
-            register_writes=tuple(tuple(item) for item in event.get("register_writes", ())),
-            memory_reads=tuple(MemoryAccess(**item) for item in event.get("memory_reads", ())),
-            memory_writes=tuple(MemoryAccess(**item) for item in event.get("memory_writes", ())),
+            register_writes=tuple(
+                tuple(item) for item in event.get("register_writes", ())
+            ),
+            memory_reads=tuple(
+                MemoryAccess(**item) for item in event.get("memory_reads", ())
+            ),
+            memory_writes=tuple(
+                MemoryAccess(**item) for item in event.get("memory_writes", ())
+            ),
             halted=bool(event.get("halted", False)),
             halt_message=int(event.get("halt_message", 0)),
             fetch_valid=bool(event.get("fetch_valid", False)),
-            fetch_accepted=bool(event.get(
-                "fetch_accepted", event.get("accepted", event.get("instruction_accepted", False))
-            )),
+            fetch_accepted=bool(
+                event.get(
+                    "fetch_accepted",
+                    event.get("accepted", event.get("instruction_accepted", False)),
+                )
+            ),
             fetch_low=int(event.get("fetch_low", 0)),
             fetch_high=int(event.get("fetch_high", 0)),
             fetch_high_valid=bool(event.get("fetch_high_valid", False)),
@@ -221,7 +289,9 @@ class TraceCycle:
             execute_pc=int(event.get("execute_pc", 0)),
             jump_enable=bool(event.get("jump_enable", False)),
             jump_address=int(event.get("jump_address", 0)),
-            pipeline={name: int(value) for name, value in event.get("pipeline", {}).items()},
+            pipeline={
+                name: int(value) for name, value in event.get("pipeline", {}).items()
+            },
         )
 
 
@@ -248,35 +318,49 @@ class CPU:
         program: AssemblyResult | Mapping[int, int] | list[int] | tuple[int, ...],
         *,
         pc: int = 0,
-        initial_sp: int = 0,
-        ram_low: int = 0,
-        ram_high: int = 0x7FFF,
+        initial_sp: int | None = None,
+        ram_low: int = 0x0800,
+        ram_high: int = 0x09FF,
         io: Mapping[int, int] | None = None,
         waves: bool | str | Path = False,
         io_read: Callable[[int], int] | None = None,
         io_write: Callable[[int, int], None] | None = None,
     ) -> None:
-        self._session: Any = None
+        self._session: RTLSession | None = None
         self._state: dict[str, Any] = {}
         self._ram: tuple[int, ...] | None = None
         self._waveform: Path | None = None
         if io_read is not None or io_write is not None:
-            raise ValueError("RTL execution accepts MMIO input maps through io= or set_io(); Python MMIO callbacks are not supported")
+            raise ValueError(
+                "RTL execution accepts MMIO input maps through io= or set_io(); Python MMIO callbacks are not supported"
+            )
         if not 0 <= ram_low <= ram_high <= MASK:
             raise ValueError("invalid RAM address window")
-        self.symbols = dict(program.symbols) if isinstance(program, AssemblyResult) else {}
+        self.symbols = (
+            dict(program.symbols) if isinstance(program, AssemblyResult) else {}
+        )
         words = program.words if isinstance(program, AssemblyResult) else program
         if not isinstance(words, Mapping):
             words = dict(enumerate(words))
-        if any(not 0 <= address <= MASK or not 0 <= word <= MASK for address, word in words.items()):
+        if any(
+            not 0 <= address <= MASK or not 0 <= word <= MASK
+            for address, word in words.items()
+        ):
             raise ValueError("program addresses and words must fit in 16 bits")
         self.rom = dict(words)
         self.ram_low, self.ram_high = ram_low, ram_high
+        # Importing the disassembler alone does not load the simulator runner.
         from .rtl import RTLSession
+
         try:
             self._session = RTLSession(
-                self.rom, pc=pc & MASK, initial_sp=initial_sp & MASK,
-                ram_low=ram_low, ram_high=ram_high, io=dict(io or {}), waves=waves,
+                self.rom,
+                pc=pc & MASK,
+                initial_sp=initial_sp,
+                ram_low=ram_low,
+                ram_high=ram_high,
+                io=dict(io or {}),
+                waves=waves,
             )
             self._waveform = self._session.waveform
             self._rpc({"op": "snapshot", "include_ram": True})
@@ -297,7 +381,7 @@ class CPU:
             raise EmulatorError("RTL simulator is closed")
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()
 
     def __del__(self) -> None:
@@ -328,9 +412,12 @@ class CPU:
             raise EmulatorError(result.get("error", "RTL simulator command failed"))
         if "state" in result:
             incoming = dict(result["state"])
-            if "ram" in incoming:
-                self._ram = None
-            elif command.get("op") in {"run", "tick", "write", "reset"}:
+            if "ram" in incoming or command.get("op") in {
+                "run",
+                "tick",
+                "write",
+                "reset",
+            }:
                 self._ram = None
             elif "ram" in self._state:
                 incoming["ram"] = self._state["ram"]
@@ -357,7 +444,9 @@ class CPU:
     @property
     def accepted_fetches(self) -> int:
         """Fetches accepted by decode; this is not a retirement counter."""
-        return int(self._state.get("accepted_fetches", self._state.get("instructions", 0)))
+        return int(
+            self._state.get("accepted_fetches", self._state.get("instructions", 0))
+        )
 
     @property
     def halted(self) -> bool:
@@ -374,11 +463,17 @@ class CPU:
 
     @property
     def io(self) -> dict[int, int]:
-        return {_integer_key(key): int(value) for key, value in self._state.get("io", {}).items()}
+        return {
+            _integer_key(key): int(value)
+            for key, value in self._state.get("io", {}).items()
+        }
 
     @property
     def io_writes(self) -> list[tuple[int, int]]:
-        return [(int(address), int(value)) for address, value in self._state.get("io_writes", ())]
+        return [
+            (int(address), int(value))
+            for address, value in self._state.get("io_writes", ())
+        ]
 
     @property
     def ram(self) -> tuple[int, ...]:
@@ -458,7 +553,8 @@ class CPU:
         if self.halted:
             return self
         command: dict[str, Any] = {
-            "op": "run", "max_cycles": limit,
+            "op": "run",
+            "max_cycles": limit,
             "breakpoints": sorted(breakpoints or ()),
             "ignore_current_breakpoint": ignore_current_breakpoint,
         }
@@ -475,27 +571,43 @@ class CPU:
         else:
             result = self._rpc(command)
         if result.get("reason") == "limit" and not self.halted:
-            raise ExecutionLimitError(f"clock-cycle limit ({limit}) reached at fetch PC=0x{self.pc:04X}")
+            raise ExecutionLimitError(
+                f"clock-cycle limit ({limit}) reached at fetch PC=0x{self.pc:04X}"
+            )
         return self
 
     def state(self, *, include_ram: bool = False) -> dict[str, Any]:
         """Return a debugger snapshot of state obtained from the RTL instance."""
         result: dict[str, Any] = {
-            "backend": "cocotb-verilator", "pc": self.pc, "halted": self.halted,
-            "halt_message": self.halt_message, "halt_message_name": self.halt_message_name,
-            "cycles": self.cycles, "steps": self.cycles,
+            "backend": "cocotb-verilator",
+            "pc": self.pc,
+            "halted": self.halted,
+            "halt_message": self.halt_message,
+            "halt_message_name": self.halt_message_name,
+            "cycles": self.cycles,
+            "steps": self.cycles,
             "accepted_fetches": self.accepted_fetches,
             "fetch_valid": bool(self._state.get("fetch_valid", False)),
-            "fetch_accepted": bool(self._state.get("fetch_accepted", self._state.get("instruction_accepted", False))),
+            "fetch_accepted": bool(
+                self._state.get(
+                    "fetch_accepted", self._state.get("instruction_accepted", False)
+                )
+            ),
             "pipeline": dict(self._state.get("pipeline", {})),
             "registers": dict(zip(REGISTER_NAMES, self.registers)),
-            "io": {f"0x{address:04X}": value for address, value in sorted(self.io.items())},
+            "io": {
+                f"0x{address:04X}": value for address, value in sorted(self.io.items())
+            },
             "io_writes": list(self.io_writes),
         }
         if self.waveform is not None:
             result["waveform"] = str(self.waveform)
         if include_ram:
-            result["ram"] = {f"0x{address:04X}": value for address, value in enumerate(self.ram) if value}
+            result["ram"] = {
+                f"0x{address:04X}": value
+                for address, value in enumerate(self.ram)
+                if value
+            }
         return result
 
 
@@ -511,19 +623,28 @@ def load_program(path: str | Path) -> AssemblyResult | dict[int, int]:
             raise EmulatorError("binary program has a partial 16-bit word")
         if len(data) > 0x20000:
             raise EmulatorError("binary program exceeds the 16-bit word address space")
-        return {offset // 2: int.from_bytes(data[offset:offset + 2], "big") for offset in range(0, len(data), 2)}
+        return {
+            offset // 2: int.from_bytes(data[offset : offset + 2], "big")
+            for offset in range(0, len(data), 2)
+        }
     if suffix not in {".hex", ".mem", ".rom"}:
-        raise EmulatorError(f"unsupported program suffix {suffix!r}; use .asm, .s, .hex, or .bin")
+        raise EmulatorError(
+            f"unsupported program suffix {suffix!r}; use .asm, .s, .hex, or .bin"
+        )
     words: dict[int, int] = {}
     address = 0
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), 1
+    ):
         line = line.split("//", 1)[0].split("#", 1)[0].split(";", 1)[0]
         for token in line.split():
             try:
                 if token.startswith("@"):
                     address = int(token[1:], 16)
                     if not 0 <= address <= MASK:
-                        raise ValueError("address outside the 16-bit word address space")
+                        raise ValueError(
+                            "address outside the 16-bit word address space"
+                        )
                 else:
                     word = int(token, 16)
                     if not 0 <= word <= MASK or not 0 <= address <= MASK:
@@ -533,5 +654,7 @@ def load_program(path: str | Path) -> AssemblyResult | dict[int, int]:
                     words[address] = word
                     address += 1
             except ValueError as exc:
-                raise EmulatorError(f"{path}:{line_number}: invalid image token {token!r}: {exc}") from exc
+                raise EmulatorError(
+                    f"{path}:{line_number}: invalid image token {token!r}: {exc}"
+                ) from exc
     return words

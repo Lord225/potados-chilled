@@ -17,6 +17,8 @@ public:
   explicit PotadosInstrInfo(const PotadosSubtarget &STI);
   const PotadosRegisterInfo &getRegisterInfo() const { return RI; }
 
+  Register isLoadFromStackSlot(const MachineInstr &MI, int &FI) const override;
+  Register isStoreToStackSlot(const MachineInstr &MI, int &FI) const override;
   void copyPhysReg(MachineBasicBlock &MBB, MachineBasicBlock::iterator I,
                    const DebugLoc &DL, Register DestReg, Register SrcReg,
                    bool KillSrc, bool RenamableDest = false,

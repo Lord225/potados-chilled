@@ -15,8 +15,8 @@
 module potados #(
     parameter ROM_FILE = "rom.hex",
     parameter LOAD_ROM_FILE = 1'b1,
-    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0000,
-    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h7fff,
+    parameter logic [15:0] RAM_LOW_ADDRESS = 16'h0800,
+    parameter logic [15:0] RAM_HIGH_ADDRESS = 16'h09ff,
     parameter logic [15:0] ROM_SIZE = 16'h7fff
 )(
     input logic clk,
@@ -198,8 +198,6 @@ module potados #(
     );
 
     potados_execute_stage execute_stage_inst (
-        .clk(clk),
-        .reset(reset),
         .execute_stage(execute_stage),
         .fpu_output(16'h0000),
         
@@ -231,7 +229,7 @@ module potados #(
         .writeback_declare_stall(writeback_declare_stall)
     );
 
-    potados_registers registers_inst (
+    potados_registers #(.RESET_SP(RAM_LOW_ADDRESS)) registers_inst (
         .clk(clk),
         .reset(reset),
         .read_request(register_read_request),

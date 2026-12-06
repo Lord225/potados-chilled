@@ -5,19 +5,14 @@ and execution are covered separately by test_backend.py and test_rtl.py.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("potados_compile_driver", ROOT / "scripts/compile.py")
-assert spec and spec.loader
-driver = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(driver)
+from llvm.compiler import driver
 
 ABI_MARKER = '!llvm.module.flags = !{!0}\n!0 = !{i32 1, !"potados.word-addressed", i32 1}\n'
 IR = "define i16 @main() { ret i16 42 }\n" + ABI_MARKER
@@ -83,13 +78,23 @@ def calls(files: dict[str, Any]) -> list[tuple[str, list[str]]]:
     return [tuple(json.loads(line)) for line in files["log"].read_text().splitlines()]
 
 
+def test_compile_finds_tools_from_backend_cache(fake_tools, tmp_path, monkeypatch):
+    fake_tools["bin"].rename(tmp_path / "bin")
+    cache = fake_tools["module"].with_name("CMakeCache.txt")
+    cache.write_text(f"LLVM_DIR:UNINITIALIZED={tmp_path}/lib/cmake/llvm\n")
+    for key in ("LLVM_BUILD", "OPT", "LLC", "CLANG", "LLVM_LINK"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert compile_fake(fake_tools).is_file()
+
+
 def test_frontend_contract_and_runtime_linking(fake_tools: dict[str, Any]) -> None:
     output = compile_fake(fake_tools)
     invocations = calls(fake_tools)
     frontend = fake_tools["frontend_calls"]
     assert len(frontend) == 2
     assert frontend[0][0] == fake_tools["source"]
-    assert frontend[1][0] == ROOT / "runtime/potados-runtime.c"
+    assert frontend[1][0] == driver.COMPILER / "runtime/potados-runtime.c"
     assert all(call[3] == "O2" for call in frontend)
     assert all(name != "clang" for name, _ in invocations)
     assert any(name == "llvm-link" for name, _ in invocations)
@@ -114,7 +119,7 @@ def test_wrong_llvm_version_is_rejected_before_loading_module(fake_tools: dict[s
 
 def test_missing_tool_has_an_actionable_error(fake_tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPT", str(fake_tools["bin"] / "does-not-exist"))
-    with pytest.raises(RuntimeError, match="cannot find opt.*build.py llvm"):
+    with pytest.raises(RuntimeError, match="cannot find opt.*build_toolchain.py llvm"):
         compile_fake(fake_tools, runtime=False)
     assert not fake_tools["out"].parent.exists()
 

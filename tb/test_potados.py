@@ -103,7 +103,7 @@ def _runner() -> Runner:
         includes=[RTL_DIR],
         hdl_toplevel="potados",
         build_dir=SIM_BUILD,
-        parameters={"LOAD_ROM_FILE": 0},
+        parameters={"LOAD_ROM_FILE": 0, "RAM_LOW_ADDRESS": 0, "RAM_HIGH_ADDRESS": 0x7FFF},
         build_args=["-Wno-WIDTHTRUNC"],
         always=True,
         waves=os.getenv("WAVES", "0") in {"1", "true", "yes"},

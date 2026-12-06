@@ -1,6 +1,7 @@
 #include "Potados.h"
 #include "PotadosTargetMachine.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/CodeGen/AsmPrinter.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/IR/Constants.h"
@@ -19,8 +20,11 @@
 using namespace llvm;
 #define DEBUG_TYPE "potados-asm-printer"
 static cl::opt<unsigned> InitialSP(
-    "potados-initial-sp", cl::init(0x7f00),
+    "potados-initial-sp", cl::init(0x0800),
     cl::desc("Initial native word address of the architectural stack"));
+static cl::opt<unsigned> RamEnd(
+    "potados-ram-end", cl::init(0x0a00),
+    cl::desc("Exclusive upper RAM word address for global data"));
 static cl::opt<std::string> Entry("potados-entry", cl::init("main"),
                                   cl::desc("Startup entry function"));
 static cl::opt<bool>
@@ -70,14 +74,30 @@ class PotadosAsmPrinter final : public AsmPrinter {
       return name(O.getSymbolName());
     report_fatal_error("unsupported POTADOS assembly operand");
   }
+  void loadWordConstant(StringRef D, uint16_t Bits) {
+    if (Bits && !(Bits & 0xff))
+      inst("LUI " + D + ", " + Twine(Bits >> 8));
+    else
+      inst("LI " + D + ", " + Twine(SignExtend32<16>(Bits)));
+  }
   void mov(StringRef D, StringRef S) {
     if (D != S)
       inst("MOV " + D + ", " + S);
   }
-  void shift(StringRef D, int64_t Amount, bool Arithmetic = false) {
+  void shift(StringRef D, StringRef Src, int64_t Amount, bool Arithmetic = false) {
     if (Amount < -16 || Amount > 15)
       report_fatal_error("invalid POTADOS immediate shift");
-    inst(Twine(Arithmetic ? "ASH " : "SH ") + D + ", ZERO, " + Twine(Amount));
+    StringRef Mnemonic = Amount < 0 ? (Arithmetic ? "LASH" : "LSH")
+                                   : (Arithmetic ? "RASH" : "RSH");
+    unsigned Remaining = Amount < 0 ? -Amount : Amount;
+    if (!Remaining)
+      mov(D, Src);
+    while (Remaining) {
+      unsigned Step = std::min(Remaining, 15u);
+      inst(Mnemonic + " " + D + ", " + Src + ", " + Twine(Step));
+      Src = D;
+      Remaining -= Step;
+    }
   }
   void adjustSP(int64_t Bytes) {
     if (Bytes & 1)
@@ -103,14 +123,6 @@ class PotadosAsmPrinter final : public AsmPrinter {
       inst("ADD R6, SP, R6");
       inst(Twine(Load ? "LD " : "ST ") + V + ", [R6]");
     }
-  }
-  void saveLink() {
-    inst("ADDI SP, -1");
-    inst("STSP R7, 0");
-  }
-  void restoreLink() {
-    inst("LDSP R7, 0");
-    inst("ADDI SP, 1");
   }
   std::string label(StringRef Purpose) {
     return "__potados_" + Purpose.str() + "_" + name(MF->getName()) + "_" +
@@ -275,14 +287,17 @@ public:
       report_fatal_error(
           "POTADOS requires native word ABI IR from its C frontend "
           "(module flag potados.word-addressed = 1)");
-    uint64_t Address = 0x100;
+    if (InitialSP >= RamEnd || RamEnd > 0x8000)
+      report_fatal_error("invalid POTADOS stack base or RAM end");
+    uint64_t Address = RamEnd;
     for (auto &F : M) {
       if (!F.isDeclaration()) {
         F.addFnAttr(Attribute::NoUnwind);
         F.removeFnAttr(Attribute::UWTable);
       }
     }
-    for (auto &G : M.globals()) {
+    // Pack globals at the high end, preserving their order in ascending RAM.
+    for (auto &G : llvm::reverse(M.globals())) {
       if (!G.hasInitializer() || G.getName().starts_with("llvm."))
         continue;
       if (G.isThreadLocal())
@@ -293,23 +308,22 @@ public:
             "POTADOS global storage must contain complete 16-bit cells");
       uint64_t Alignment =
           std::max<uint64_t>(1, G.getAlign().valueOrOne().value() / 2);
-      Address = alignTo(Address, Alignment);
+      if (Size / 2 > Address - InitialSP)
+        report_fatal_error("POTADOS globals exceed available RAM");
+      Address = alignDown(Address - Size / 2, Alignment);
+      if (Address < InitialSP)
+        report_fatal_error("POTADOS global alignment exceeds available RAM");
       Addresses[&G] = Address;
-      Address += Size / 2;
-      if (Address >= 0x7000)
-        report_fatal_error("POTADOS globals exceed the reserved data range");
       text(".equ " + name(G.getName()) + ", " + Twine(Addresses[&G]));
     }
     if (!NoStartup && M.getFunction(Entry) &&
         !M.getFunction(Entry)->isDeclaration()) {
-      if (InitialSP > 0x7fff)
-        report_fatal_error("POTADOS initial SP must be a RAM word address");
       text(".org 0");
       text("_start:");
-      inst("LI SP, " + Twine(InitialSP));
+      loadWordConstant("SP", InitialSP);
       inst("JAL R7, __potados_init");
       inst("JAL R7, " + name(Entry));
-      inst("HALT");
+      inst("HALT SHUT");
     }
   }
   void emitFunctionHeader() override {
@@ -334,6 +348,8 @@ public:
   }
   void emitEndOfAsmFile(Module &M) override {
     text("__potados_init:");
+    std::optional<uint64_t> StoreBase;
+    std::optional<unsigned> LastConstant;
     for (auto &G : M.globals()) {
       if (!Addresses.count(&G))
         continue;
@@ -347,17 +363,29 @@ public:
                            G.getName());
       for (uint64_t I = 0; I < Bytes.size(); I += 2) {
         unsigned V = Bytes[I] | unsigned(Bytes[I + 1]) << 8;
+        StringRef Src = "R5";
         if (SymbolBytes.count(I) || SymbolBytes.count(I + 1)) {
-          inst("LLI R5, " + (SymbolBytes.count(I) ? SymbolBytes[I]
+          inst("LI R5, " + (SymbolBytes.count(I) ? SymbolBytes[I]
                                                   : std::to_string(Bytes[I])));
           inst("LUI R6, " + (SymbolBytes.count(I + 1)
                                  ? SymbolBytes[I + 1]
                                  : std::to_string(Bytes[I + 1])));
           inst("OR R5, R5, R6");
-        } else
-          inst("LI R5, " + Twine(V));
-        inst("LI R6, " + Twine(Addresses[&G] + I / 2));
-        inst("ST R5, [R6]");
+          StoreBase.reset();
+          LastConstant.reset();
+        } else if (V) {
+          if (LastConstant != V)
+            loadWordConstant("R5", V);
+          LastConstant = V;
+        } else {
+          Src = "ZERO";
+        }
+        uint64_t Address = Addresses[&G] + I / 2;
+        if (!StoreBase || Address < *StoreBase || Address - *StoreBase > 31) {
+          loadWordConstant("R6", Address);
+          StoreBase = Address;
+        }
+        inst("ST " + Src + ", [R6 + " + Twine(Address - *StoreBase) + "]");
       }
     }
     inst("JMPR R7");
@@ -377,6 +405,10 @@ public:
     auto O = [&](unsigned N) { return operand(MI->getOperand(N)); };
     switch (Op) {
     case Potados::ADD:
+    case Potados::FADD:
+    case Potados::FSUB:
+    case Potados::FMUL:
+    case Potados::FDIV:
     case Potados::SUB:
     case Potados::AND:
     case Potados::OR:
@@ -384,10 +416,25 @@ public:
       inst(MF->getSubtarget().getInstrInfo()->getName(Op) + " " + O(0) + ", " +
            O(1) + ", " + O(2));
       return;
+    case Potados::NOT:
+    case Potados::ITOF:
+    case Potados::FTOI:
+    case Potados::FTOU:
+      inst(MF->getSubtarget().getInstrInfo()->getName(Op) + " " + O(0) + ", " + O(1));
+      return;
     case Potados::MOV:
       mov(O(0), O(1));
       return;
+    case Potados::ADDI:
+      inst("ADDI " + O(0) + ", " + O(2));
+      return;
+    case Potados::PUSH:
+    case Potados::POP:
+      inst(Twine(Op == Potados::PUSH ? "PUSH " : "POP ") + O(0));
+      return;
     case Potados::LI:
+      loadWordConstant(O(0), MI->getOperand(1).getImm());
+      return;
     case Potados::LIga:
       inst("LI " + O(0) + ", " + O(1));
       return;
@@ -395,46 +442,57 @@ public:
       inst("MUL " + O(0) + ", " + O(1) + ", " + O(2));
       return;
     case Potados::MUL16:
-      saveLink();
-      mov("R6", O(1));
-      shift("R6", 8);
-      mov("R7", O(2));
-      shift("R7", 8);
+      // The early-clobber destination is available for the second cross product.
+      shift("R6", O(1), 8);
+      shift(O(0), O(2), 8);
       inst("MUL R6, R6, " + O(2));
-      inst("MUL R7, " + O(1) + ", R7");
-      inst("ADD R6, R6, R7");
-      shift("R6", -8);
+      inst("MUL " + O(0) + ", " + O(1) + ", " + O(0));
+      inst("ADD R6, R6, " + O(0));
+      shift("R6", "R6", -8);
       inst("MUL " + O(0) + ", " + O(1) + ", " + O(2));
       inst("ADD " + O(0) + ", " + O(0) + ", R6");
-      restoreLink();
       return;
     case Potados::SHLi:
     case Potados::SRLi:
     case Potados::SRAi:
-      mov(O(0), O(1));
-      shift(O(0), MI->getOperand(2).getImm() * (Op == Potados::SHLi ? -1 : 1),
+      shift(O(0), O(1), MI->getOperand(2).getImm() * (Op == Potados::SHLi ? -1 : 1),
             Op == Potados::SRAi);
       return;
     case Potados::SHLr:
-      inst("NEG R6, " + O(2));
-      inst("SH " + O(0) + ", R6, 0");
-      return;
     case Potados::SRLr:
-    case Potados::SRAr:
-      inst(Twine(Op == Potados::SRAr ? "ASH " : "SH ") + O(0) + ", " + O(2) +
-           ", 0");
+    case Potados::SRAr: {
+      // Native hardware shifts use an immediate count and source B as data.
+      // R6 is reserved; copy the count before updating an aliased destination.
+      std::string Loop = "__potados_shift_" + std::to_string(LocalLabel++);
+      std::string Done = Loop + "_done";
+      mov("R6", O(2));
+      mov(O(0), O(1));
+      inst("JE R6, ZERO, " + Done);
+      text(Loop + ":");
+      inst(Twine(Op == Potados::SHLr ? "LSH " :
+                 Op == Potados::SRAr ? "RASH " : "RSH ") +
+           O(0) + ", " + O(0) + ", 1");
+      inst("ADDI R6, -1");
+      inst("JNE R6, ZERO, " + Loop);
+      text(Done + ":");
       return;
+    }
     case Potados::LD16:
-    case Potados::ST16:
+    case Potados::ST16: {
+      int64_t Offset = MI->getOperand(2).getImm();
+      std::string Disp;
+      if (Offset)
+        Disp = (Twine(Offset < 0 ? " - " : " + ") +
+                Twine(Offset < 0 ? -Offset : Offset)).str();
       inst(Twine(Op == Potados::LD16 ? "LD " : "ST ") + O(0) + ", [" + O(1) +
-           "]");
+           Disp + "]");
       return;
+    }
     case Potados::LDprivate:
     case Potados::STprivate:
       // LLVM's private legalization tables retain octet-based offsets. Their
       // backing storage is in RAM; only the final bus transaction counts cells.
-      mov("R6", O(1));
-      shift("R6", 1);
+      shift("R6", O(1), 1);
       inst(Twine(Op == Potados::LDprivate ? "LD " : "ST ") + O(0) + ", [R6]");
       return;
     case Potados::LDsp:
@@ -443,15 +501,21 @@ public:
       return;
     case Potados::LEAsp:
     case Potados::LEAspPrivate:
-      mov(O(0), "SP");
       if (Op == Potados::LEAspPrivate)
-        shift(O(0), -1);
+        shift(O(0), "SP", -1);
+      else
+        mov(O(0), "SP");
       if (MI->getOperand(1).getImm()) {
         if (MI->getOperand(1).getImm() & 1)
           report_fatal_error("unaligned POTADOS backing object");
-        inst("LI R6, " + Twine(MI->getOperand(1).getImm() /
-                               (Op == Potados::LEAspPrivate ? 1 : 2)));
-        inst("ADD " + O(0) + ", " + O(0) + ", R6");
+        int64_t Offset = MI->getOperand(1).getImm() /
+                         (Op == Potados::LEAspPrivate ? 1 : 2);
+        if (isInt<8>(Offset)) {
+          inst("ADDI " + O(0) + ", " + Twine(Offset));
+        } else {
+          inst("LI R6, " + Twine(Offset));
+          inst("ADD " + O(0) + ", " + O(0) + ", R6");
+        }
       }
       return;
     case Potados::ADJSP:
@@ -472,6 +536,16 @@ public:
       inst(C + " " + O(0) + ", " + A + ", " + B);
       return;
     }
+    case Potados::SELECTCC: {
+      auto Done = label("select");
+      auto CC = static_cast<ISD::CondCode>(MI->getOperand(3).getImm());
+      std::string A = O(1), B = O(2);
+      auto Branch = compare(ISD::getSetCCInverse(CC, MVT::i16), A, B, true);
+      inst(Branch + " " + A + ", " + B + ", " + Done);
+      mov(O(0), O(4));
+      text(Done + ":");
+      return;
+    }
     case Potados::SELECT: {
       auto Done = label("select");
       inst("JE " + O(1) + ", ZERO, " + Done);
@@ -485,7 +559,7 @@ public:
     case Potados::CALLr:
       inst("JALR R7, " + O(0));
       return;
-    case Potados::RET:
+    case Potados::RET_LINK:
       inst("JMPR R7");
       return;
     default:

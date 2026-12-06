@@ -22,7 +22,7 @@ ALU_ASH = 9
 
 
 def _alu_request(*, operand_a: int, shift_amount: int, alu_op: int) -> int:
-    """Pack alu_request_t; SH/ASH consume the signed 16-bit register-plus-immediate sum."""
+    """Pack the internal ALU control after direction/magnitude decoding."""
     return (
         ((operand_a & 0xFFFF) << 25)
         | ((shift_amount & 0xFFFF) << 9)
@@ -31,39 +31,37 @@ def _alu_request(*, operand_a: int, shift_amount: int, alu_op: int) -> int:
 
 
 @cocotb.test()
-async def negative_shift_amount_shifts_left(dut: Dut) -> None:
-    """ISA rule: SH 0x8001, -1 == 0x0002."""
-    dut.clk.value = 0
-    dut.reset.value = 0
+async def negative_shift_amount_shifts_right(dut: Dut) -> None:
+    """ISA rule: SH 0x8001, -1 == 0x4000."""
     dut.alu_request.value = _alu_request(
         operand_a=0x8001, shift_amount=-1, alu_op=ALU_SH
     )
     await Timer(1, unit="ns")
-    assert int(dut.alu_output.value) == 0x0002
+    assert int(dut.alu_output.value) == 0x4000
 
 
 @cocotb.test()
-async def positive_arithmetic_shift_shifts_right(dut: Dut) -> None:
-    """ISA rule: ASH 0x8001, 1 == 0xC000."""
-    dut.clk.value = 0
-    dut.reset.value = 0
+async def positive_arithmetic_shift_shifts_left(dut: Dut) -> None:
+    """ISA rule: ASH 0x4001, 1 == 0x8002."""
     dut.alu_request.value = _alu_request(
-        operand_a=0x8001, shift_amount=1, alu_op=ALU_ASH
+        operand_a=0x4001, shift_amount=1, alu_op=ALU_ASH
     )
     await Timer(1, unit="ns")
-    assert int(dut.alu_output.value) == 0xC000
+    assert int(dut.alu_output.value) == 0x8002
 
 
 @cocotb.test()
-async def large_register_shift_does_not_wrap_to_five_bits(dut: Dut) -> None:
-    """SH 0x1234, -32 shifts every bit out."""
-    dut.clk.value = 0
-    dut.reset.value = 0
-    dut.alu_request.value = _alu_request(
-        operand_a=0x1234, shift_amount=-32, alu_op=ALU_SH
-    )
-    await Timer(1, unit="ns")
-    assert int(dut.alu_output.value) == 0
+async def maximum_shift_magnitude_and_zero(dut: Dut) -> None:
+    for operation, amount, expected in [
+        (ALU_SH, 0, 0x8001), (ALU_ASH, 0, 0x8001),
+        (ALU_SH, 15, 0x8000), (ALU_ASH, 15, 0x8000),
+        (ALU_SH, -15, 1), (ALU_ASH, -15, 0xFFFF),
+    ]:
+        dut.alu_request.value = _alu_request(
+            operand_a=0x8001, shift_amount=amount, alu_op=operation
+        )
+        await Timer(1, unit="ns")
+        assert int(dut.alu_output.value) == expected
 
 
 def _runner() -> Runner:
@@ -99,13 +97,13 @@ def _run_cocotb_test(runner: Runner, testcase: str) -> None:
         )
 
 
-def test_negative_shift_amount_shifts_left(alu_runner: Runner) -> None:
-    _run_cocotb_test(alu_runner, "negative_shift_amount_shifts_left")
+def test_negative_shift_amount_shifts_right(alu_runner: Runner) -> None:
+    _run_cocotb_test(alu_runner, "negative_shift_amount_shifts_right")
 
 
-def test_positive_arithmetic_shift_shifts_right(alu_runner: Runner) -> None:
-    _run_cocotb_test(alu_runner, "positive_arithmetic_shift_shifts_right")
+def test_positive_arithmetic_shift_shifts_left(alu_runner: Runner) -> None:
+    _run_cocotb_test(alu_runner, "positive_arithmetic_shift_shifts_left")
 
 
-def test_large_register_shift_does_not_wrap_to_five_bits(alu_runner: Runner) -> None:
-    _run_cocotb_test(alu_runner, "large_register_shift_does_not_wrap_to_five_bits")
+def test_maximum_shift_magnitude_and_zero(alu_runner: Runner) -> None:
+    _run_cocotb_test(alu_runner, "maximum_shift_magnitude_and_zero")

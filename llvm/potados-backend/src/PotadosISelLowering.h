@@ -8,6 +8,7 @@ class PotadosSubtarget;
 class PotadosTargetLowering final : public TargetLowering {
 public:
   PotadosTargetLowering(const TargetMachine &, const PotadosSubtarget &);
+  bool isSelectSupported(SelectSupportKind) const override { return false; }
   MVT getScalarShiftAmountTy(const DataLayout &, EVT) const override {
     return MVT::i16;
   }

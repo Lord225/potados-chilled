@@ -23,6 +23,32 @@ public:
                      0);
     return V;
   }
+  SDValue readOperand(SDValue V, const SDLoc &DL) {
+    if (isNullConstant(V))
+      return CurDAG->getRegister(Potados::ZERO, MVT::i16);
+    return materialize(V, DL);
+  }
+  // Testing a single bit against zero can use the native sign comparison.
+  // Shift that bit into bit 15; no register is needed to hold the mask.
+  void foldBitTest(SDValue &LHS, SDValue RHS, SDValue &CC, const SDLoc &DL) {
+    auto Pred = cast<ConstantSDNode>(CC)->getZExtValue();
+    if ((Pred != ISD::SETEQ && Pred != ISD::SETNE) || !isNullConstant(RHS) ||
+        LHS.getOpcode() != ISD::AND || !LHS.hasOneUse())
+      return;
+    auto *Mask = dyn_cast<ConstantSDNode>(LHS.getOperand(1));
+    // A small mask already fits one LI and can be shared or hoisted.
+    if (!Mask || isInt<8>(Mask->getSExtValue()) ||
+        !Mask->getAPIntValue().isPowerOf2())
+      return;
+    unsigned Shift = 15 - Mask->getAPIntValue().logBase2();
+    LHS = materialize(LHS.getOperand(0), DL);
+    if (Shift)
+      LHS = SDValue(CurDAG->getMachineNode(
+                        Potados::SHLi, DL, MVT::i16, LHS,
+                        CurDAG->getTargetConstant(Shift, DL, MVT::i16)), 0);
+    CC = CurDAG->getConstant(Pred == ISD::SETEQ ? ISD::SETGE : ISD::SETLT,
+                             DL, MVT::i16);
+  }
   void Select(SDNode *N) override {
     if (N->isMachineOpcode()) {
       N->setNodeId(-1);
@@ -36,16 +62,28 @@ public:
     if (N->getOpcode() == ISD::CopyToReg)
       MaterializeAt(2);
     if (N->getOpcode() == ISD::SELECT) {
+      SDValue Cond = N->getOperand(0);
+      if (Cond.getOpcode() == PotadosISD::SETCC && Cond.hasOneUse()) {
+        auto CC = cast<ConstantSDNode>(Cond.getOperand(2))->getZExtValue();
+        CurDAG->SelectNodeTo(N, Potados::SELECTCC, MVT::i16,
+                             {readOperand(Cond.getOperand(0), DL),
+                              readOperand(Cond.getOperand(1), DL),
+                              CurDAG->getTargetConstant(CC, DL, MVT::i16),
+                              readOperand(Ops[1], DL), materialize(Ops[2], DL)});
+        return;
+      }
       MaterializeAt(1);
       MaterializeAt(2);
     }
     if (N->getOpcode() == PotadosISD::SETCC) {
-      MaterializeAt(0);
-      MaterializeAt(1);
+      foldBitTest(Ops[0], Ops[1], Ops[2], DL);
+      Ops[0] = readOperand(Ops[0], DL);
+      Ops[1] = readOperand(Ops[1], DL);
     }
     if (N->getOpcode() == PotadosISD::BR_CC) {
-      MaterializeAt(1);
-      MaterializeAt(2);
+      foldBitTest(Ops[1], Ops[2], Ops[4], DL);
+      Ops[1] = readOperand(Ops[1], DL);
+      Ops[2] = readOperand(Ops[2], DL);
     }
     bool Binary = false;
     switch (N->getOpcode()) {
@@ -72,7 +110,12 @@ public:
       // Only this operation converts a private backing object into a native C
       // pointer. Other frame-index users belong to LLVM legalization and must
       // retain octet offsets until their private load/store is selected.
-      if (N->getOperand(0).getOpcode() == ISD::FrameIndex) {
+      unsigned Op = N->getOperand(0).getOpcode();
+      if (Op == ISD::TargetGlobalAddress || Op == ISD::TargetExternalSymbol) {
+        CurDAG->SelectNodeTo(N, Potados::LIga, MVT::i16, N->getOperand(0));
+        return;
+      }
+      if (Op == ISD::FrameIndex) {
         SDValue FI = CurDAG->getTargetFrameIndex(
             cast<FrameIndexSDNode>(N->getOperand(0))->getIndex(), MVT::i16);
         CurDAG->SelectNodeTo(N, Potados::LEAfi, MVT::i16, FI,
@@ -87,15 +130,33 @@ public:
     case PotadosISD::STORE_WORD: {
       auto *Mem = cast<MemSDNode>(N);
       bool Load = N->getOpcode() == PotadosISD::LOAD_WORD;
-      SDValue Ptr = materialize(N->getOperand(1), DL);
+      SDValue Ptr = N->getOperand(1);
+      int64_t Offset = 0;
+      if (Ptr.getOpcode() == ISD::ADD) {
+        auto *C = dyn_cast<ConstantSDNode>(Ptr.getOperand(1));
+        if (C && isInt<6>(C->getSExtValue())) {
+          Offset = C->getSExtValue();
+          Ptr = Ptr.getOperand(0);
+        }
+      }
       SmallVector<SDValue, 3> MemOps;
       if (!Load)
-        MemOps.push_back(materialize(N->getOperand(2), DL));
-      MemOps.push_back(Ptr);
+        MemOps.push_back(readOperand(N->getOperand(2), DL));
+      unsigned Opcode = Load ? Potados::LD16 : Potados::ST16;
+      if (Ptr.getOpcode() == PotadosISD::ADDRESS &&
+          Ptr.getOperand(0).getOpcode() == ISD::FrameIndex) {
+        int FI = cast<FrameIndexSDNode>(Ptr.getOperand(0))->getIndex();
+        MemOps.push_back(CurDAG->getTargetFrameIndex(FI, MVT::i16));
+        Opcode = Load ? Potados::LDfi : Potados::STfi;
+        Offset *= 2; // The frame-index eliminator takes LLVM octets.
+      } else {
+        MemOps.push_back(materialize(Ptr, DL));
+      }
+      MemOps.push_back(CurDAG->getTargetConstant(Offset, DL, MVT::i16));
       MemOps.push_back(N->getOperand(0));
       MachineMemOperand *MMO = Mem->getMemOperand();
       SDNode *Selected =
-          CurDAG->SelectNodeTo(N, Load ? Potados::LD16 : Potados::ST16,
+          CurDAG->SelectNodeTo(N, Opcode,
                                Load ? CurDAG->getVTList(MVT::i16, MVT::Other)
                                     : CurDAG->getVTList(MVT::Other),
                                MemOps);

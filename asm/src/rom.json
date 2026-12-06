@@ -1,0 +1,11 @@
+{
+  "words_per_bank": 32,
+  "banks": 32,
+  "offset": [93, 0, 30],
+  "word_stride": [-3, 0, 0],
+  "bank_stride": [0, 6, 0],
+  "bit_stride": [0, 0, -2],
+  "msb_first": true,
+  "low_state": "minecraft:redstone_block",
+  "high_state": "minecraft:netherite_block"
+}

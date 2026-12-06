@@ -1,12 +1,9 @@
 """Native C semantics that must be established before LLVM optimization."""
-from pathlib import Path
-import sys
 
 import pytest
 from llvmlite import binding
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'potados-frontend/src'))
-from potados_frontend import FrontendError, compile_c, compile_text
+from llvm.compiler.frontend import FrontendError, compile_c, compile_text
 
 
 def verified(source: str) -> str:
@@ -137,3 +134,23 @@ def test_preprocessing_diagnostics_reach_the_caller(tmp_path):
 def test_unsupported_constructs_have_source_diagnostics(source, message):
     with pytest.raises(FrontendError, match=message):
         compile_text(source, filename='unsupported.c')
+
+
+def test_inline_policy_on_prototypes_and_definitions(tmp_path):
+    source = tmp_path / "inlining.c"
+    source.write_text("""
+        #define KEEP __attribute__((unused, __noinline__))
+        static KEEP int first(int n) { return n + 1; }
+        int second(int n) KEEP __asm__("second_impl");
+        int second(int n) { return first(n); }
+        int third(int n);
+        __attribute__((noinline)) int third(int n) { return n; }
+        static inline int ordinary(int n) { return third(n); }
+        int main(void) { return ordinary(second(0)); }
+    """)
+    module = binding.parse_assembly(compile_c(source, tmp_path / "inlining.ll").read_text())
+    module.verify()
+    for name in ("first", "second_impl", "third"):
+        assert b"noinline" in b" ".join(module.get_function(name).attributes)
+    for name in ("ordinary", "main"):
+        assert b"noinline" not in b" ".join(module.get_function(name).attributes)

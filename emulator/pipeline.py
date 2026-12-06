@@ -5,8 +5,8 @@ by Cocotb traces and by a future software emulator.
 """
 
 from __future__ import annotations
-from typing import Any
 
+from typing import Any
 
 MEMORY_NONE = 0
 MEMORY_LOAD = 1

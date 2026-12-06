@@ -1,7 +1,7 @@
 [project]
 name = "potados-chilled"
 version = "0.1.0"
-description = "Simple Tang Nano 20K FPGA starter project"
+description = "POTADOS CPU development and tests"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -9,9 +9,35 @@ dependencies = [
     "pytest>=9.0.3",
     "pycparser>=3.0",
     "llvmlite>=0.45",
+    "potados-asm[schematic]",
+    "potados-emulator",
 ]
+
+[dependency-groups]
+dev = ["basedpyright", "ruff", "types-requests"]
+
+[tool.uv.config-settings-package]
+potados-asm = { editable_mode = "strict" }
+
+[tool.uv.sources]
+potados-asm = { path = "asm", editable = true }
+potados-emulator = { path = "llvm/potados-emulator", editable = true }
+
+[tool.ruff]
+extend-exclude = ["**/build", "llvm/llvm-project", "scraps"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.basedpyright]
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+include = ["asm", "emulator", "llvm", "tb"]
+exclude = ["**/.venv", "**/__pycache__", "**/build", "llvm/llvm-project"]
+extraPaths = ["llvm/potados-emulator/src"]
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py"]
-pythonpath = ["asm/src", "llvm/potados-emulator/src", "llvm/potados-frontend/src"]
+pythonpath = ["."]
 testpaths = ["tb", "asm/tests", "llvm/tests"]

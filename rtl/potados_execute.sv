@@ -7,9 +7,6 @@
 
 
 module potados_execute_stage (
-    input logic         clk,
-    input logic         reset,
-
     input execute_stage_t execute_stage,
 
     input logic [15:0]  fpu_output,
@@ -25,15 +22,11 @@ module potados_execute_stage (
     alu_request_t alu_request;
     logic [15:0] alu_output;
     cmp_result_t cmp_output;
-    logic alu_ready;
 
     potados_alu alu_inst (
-        .clk(clk),
-        .reset(reset),
         .alu_request(alu_request),
         .alu_output(alu_output),
-        .cmp_output(cmp_output),
-        .out_ready(alu_ready)
+        .cmp_output(cmp_output)
     );
 
     always_comb begin

@@ -1,5 +1,6 @@
 #include "PotadosInstrInfo.h"
 #include "PotadosSubtarget.h"
+#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/Support/ErrorHandling.h"
 using namespace llvm;
@@ -9,6 +10,34 @@ PotadosInstrInfo::PotadosInstrInfo(const PotadosSubtarget &STI)
     : PotadosGenInstrInfo(STI, RI, Potados::ADJCALLSTACKDOWN,
                           Potados::ADJCALLSTACKUP),
       RI() {}
+
+static Register spillRegister(const MachineInstr &MI, unsigned Opcode, int &FI) {
+  if (MI.getOpcode() != Opcode || MI.getOperand(2).getImm() != 0)
+    return Register();
+  int Slot = MI.getOperand(1).getIndex();
+  if (!MI.getMF()->getFrameInfo().isSpillSlotObjectIndex(Slot))
+    return Register();
+  FI = Slot;
+  return MI.getOperand(0).getReg();
+}
+
+Register PotadosInstrInfo::isLoadFromStackSlot(const MachineInstr &MI,
+                                               int &FI) const {
+  return spillRegister(MI, Potados::LDfi, FI);
+}
+
+Register PotadosInstrInfo::isStoreToStackSlot(const MachineInstr &MI,
+                                              int &FI) const {
+  return spillRegister(MI, Potados::STfi, FI);
+}
+
+static MachineMemOperand *spillAccess(MachineBasicBlock &MBB, int FI,
+                                      MachineMemOperand::Flags Flags) {
+  auto &MF = *MBB.getParent();
+  return MF.getMachineMemOperand(MachinePointerInfo::getFixedStack(MF, FI),
+                                 Flags, 2, MF.getFrameInfo().getObjectAlign(FI));
+}
+
 void PotadosInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
                                    MachineBasicBlock::iterator I,
                                    const DebugLoc &DL, Register Dest,
@@ -26,6 +55,7 @@ void PotadosInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
       .addReg(Src, getKillRegState(Kill))
       .addFrameIndex(FI)
       .addImm(0)
+      .addMemOperand(spillAccess(MBB, FI, MachineMemOperand::MOStore))
       .setMIFlag(Flags);
 }
 void PotadosInstrInfo::loadRegFromStackSlot(MachineBasicBlock &MBB,
@@ -39,12 +69,22 @@ void PotadosInstrInfo::loadRegFromStackSlot(MachineBasicBlock &MBB,
   BuildMI(MBB, I, DebugLoc(), get(Potados::LDfi), Dst)
       .addFrameIndex(FI)
       .addImm(0)
+      .addMemOperand(spillAccess(MBB, FI, MachineMemOperand::MOLoad))
       .setMIFlag(Flags);
 }
-bool PotadosInstrInfo::expandPostRAPseudo(MachineInstr &) const {
-  return false;
+bool PotadosInstrInfo::expandPostRAPseudo(MachineInstr &MI) const {
+  if (MI.getOpcode() != Potados::RET)
+    return false;
+  // PEI has now restored the incoming link. Before that point R7 can
+  // hold an allocated value, including in the block containing the return.
+  MI.setDesc(get(Potados::RET_LINK));
+  MI.addImplicitDefUseOperands(*MI.getMF());
+  return true;
 }
-unsigned PotadosInstrInfo::getInstSizeInBytes(const MachineInstr &) const {
+unsigned PotadosInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
+  // Both direct and indirect calls occupy two 16-bit ROM words.
+  if (MI.getOpcode() == Potados::CALLg || MI.getOpcode() == Potados::CALLr)
+    return 4;
   return 2;
 }
 bool PotadosInstrInfo::analyzeBranch(MachineBasicBlock &MBB,

@@ -22,5 +22,5 @@ potados-emulator = { path = "potados-emulator", editable = true }
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py"]
-pythonpath = ["../asm/src", "potados-emulator/src", "potados-frontend/src"]
+pythonpath = [".."]
 testpaths = ["tests"]
