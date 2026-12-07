@@ -1,10 +1,9 @@
 #include <stdint.h>
 
-// This input has 198 terms, including the starting value and the final 1.
-// Volatile stores make the full sequence visible in RAM.
-volatile uint16_t sequence[198];
-
 int main(void) {
+    // This input has 198 terms, including the starting value and the final 1.
+    // Volatile stores make the full sequence visible in RAM.
+    volatile uint16_t sequence[198];
     const uint16_t start = 57048u;
     const int term_count = sizeof(sequence) / sizeof(sequence[0]);
     uint16_t value = start;
