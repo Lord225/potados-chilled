@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from collections import deque
+from html.parser import HTMLParser
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -75,6 +76,78 @@ def is_signed_in(cookies: str) -> bool:
             }:
                 return True
             raise OSError("Unexpected response from the RedstoneFUN sign-in check.")
+    finally:
+        connection.close()
+
+
+class AccountLink(HTMLParser):
+    """Read the account label rendered by RedstoneFUN's navigation."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_nav = False
+        self.in_account = False
+        self.in_label = False
+        self.labels = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "nav":
+            self.in_nav = "navbar-custom" in (attrs.get("class") or "").split()
+        elif tag == "a" and self.in_nav:
+            classes = (attrs.get("class") or "").split()
+            self.in_account = attrs.get("href") == "/profil" and "lh-1" in classes
+            if self.in_account:
+                self.labels.append([])
+        elif tag == "span" and self.in_account:
+            self.in_label = True
+
+    def handle_data(self, data):
+        if self.in_label:
+            self.labels[-1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in {"span", "a", "nav"}:
+            self.in_label = False
+        if tag in {"a", "nav"}:
+            self.in_account = False
+        if tag == "nav":
+            self.in_nav = False
+
+    def nickname(self):
+        if len(self.labels) == 1:
+            label = "".join(self.labels[0]).strip()
+            if 0 < len(label) <= 64 and label.isprintable():
+                return label
+        return None
+
+
+def signed_in_nickname(cookies: str) -> str | None:
+    connection_type = (
+        HTTPSConnection if LOGIN_CHECK.scheme == "https" else HTTPConnection
+    )
+    connection = connection_type(LOGIN_CHECK.netloc, timeout=2)
+    try:
+        # This page renders the same navbar without fetching account data.
+        connection.request(
+            "GET",
+            "/regulamin",
+            headers={"Cookie": cookies, "Cache-Control": "no-cache"},
+        )
+        with connection.getresponse() as response:
+            vary = response.getheader("Vary", "").lower().split(",")
+            if (
+                response.status != 200
+                or response.headers.get_content_type() != "text/html"
+                or "cookie" not in {field.strip() for field in vary}
+                or response.getheader("Age", "0") != "0"
+            ):
+                return None
+            parser = AccountLink()
+            parser.feed(response.read(65536).decode("utf-8"))
+            return parser.nickname()
+    except (HTTPException, OSError, UnicodeError, AssertionError):
+        return None
     finally:
         connection.close()
 
@@ -475,7 +548,7 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     self.require_login()
                 return
-            self.handle_build(length, signed_in)
+            self.handle_build(length, signed_in, cookies)
         finally:
             JOBS.release()
 
@@ -517,7 +590,7 @@ class Handler(SimpleHTTPRequestHandler):
     def require_login(self):
         self.send_json({"error": "Sign in to RedstoneFUN to build."}, 401)
 
-    def handle_build(self, length, signed_in):
+    def handle_build(self, length, signed_in, cookies):
         try:
             body = self.rfile.read(length)
             if len(body) != length:
@@ -537,11 +610,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.deadline.cancel()
         started = time.monotonic()
         build_id = uuid4().hex
+        entry = validated[1]
+        log_fields = {
+            "id": build_id,
+            "nickname": signed_in_nickname(cookies) if signed_in is True else None,
+            "signed_in": signed_in is True,
+            "action": "assemble" if entry.endswith(".asm") else "compile",
+            "entry": entry,
+        }
         try:
             cast(Server, self.server).history.save(build_id, request)
             log(
                 "build_started",
-                id=build_id,
+                **log_fields,
                 input_bytes=length,
                 files=len(validated[0]),
                 optimization=validated[2],
@@ -549,7 +630,7 @@ class Handler(SimpleHTTPRequestHandler):
             )
             result = build(request, validated)
         except (OSError, RuntimeError, ValueError):
-            log("build_failed", id=build_id, reason="server_error")
+            log("build_failed", **log_fields, reason="server_error")
             self.send_json(
                 {
                     "error": "The server could not complete this build.",
@@ -560,7 +641,7 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             log(
                 "build_finished",
-                id=build_id,
+                **log_fields,
                 status=result["status"],
                 elapsed_ms=round((time.monotonic() - started) * 1000),
             )
