@@ -154,3 +154,18 @@ def test_inline_policy_on_prototypes_and_definitions(tmp_path):
         assert b"noinline" in b" ".join(module.get_function(name).attributes)
     for name in ("ordinary", "main"):
         assert b"noinline" not in b" ".join(module.get_function(name).attributes)
+
+
+def test_only_readonly_storage_is_marked_constant():
+    mod = binding.parse_assembly(verified("""
+        typedef const unsigned int Row[2];
+        static Row rows[2] = {{1, 2}, {3, 4}};
+        const int *mutable_pointer = 0;
+        int *const fixed_pointer = 0;
+        const volatile int port = 1;
+    """))
+    globals_by_name = {g.name: str(g) for g in mod.global_variables}
+    for name in ("rows", "fixed_pointer"):
+        assert " constant " in globals_by_name[name]
+    for name in ("mutable_pointer", "port"):
+        assert " global " in str(mod.get_global_variable(name))

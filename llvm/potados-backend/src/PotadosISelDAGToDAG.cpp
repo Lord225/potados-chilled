@@ -149,6 +149,11 @@ public:
         MemOps.push_back(CurDAG->getTargetFrameIndex(FI, MVT::i16));
         Opcode = Load ? Potados::LDfi : Potados::STfi;
         Offset *= 2; // The frame-index eliminator takes LLVM octets.
+      } else if (auto *C = dyn_cast<ConstantSDNode>(Ptr);
+                 C && isInt<6>(C->getSExtValue() + Offset)) {
+        // Direct I/O ports fit in the instruction's signed displacement.
+        Offset += C->getSExtValue();
+        MemOps.push_back(CurDAG->getRegister(Potados::ZERO, MVT::i16));
       } else {
         MemOps.push_back(materialize(Ptr, DL));
       }

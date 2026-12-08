@@ -1,0 +1,64 @@
+#include <stdint.h>
+
+volatile int* ascii_screen = (int*)(0x0020);
+#define PORT(n) (*(volatile uint16_t *)(n))
+
+// Each pair selects columns 16..31 and 32..47 for one row of the cat.
+static const uint16_t cat[32][2] = {
+    {0x0040, 0x0800},
+    {0x00A0, 0x1400},
+    {0x0090, 0x1200},
+    {0x0110, 0x2100},
+    {0x0110, 0x2080},
+    {0xE208, 0x2040},
+    {0x2408, 0x2043},
+    {0x2808, 0x2024},
+    {0x5008, 0x2028},
+    {0x7808, 0x2010},
+    {0x0808, 0x2000},
+    {0xF008, 0x2000},
+    {0x0008, 0x2000},
+    {0x0008, 0x2000},
+    {0x0008, 0x2000},
+    {0x3F88, 0x11FC},
+    {0x1C90, 0x0938},
+    {0x1CBC, 0x3D38},
+    {0x1C04, 0x2038},
+    {0x1C08, 0x1038},
+    {0xC010, 0x0801},
+    {0x0290, 0x0940},
+    {0x9148, 0x10A4},
+    {0x6008, 0x1003},
+    {0x00F8, 0x1F80},
+    {0x0380, 0x0060},
+    {0x1E00, 0x0010},
+    {0x0800, 0x0020},
+    {0x0800, 0x0040},
+    {0x0800, 0x0080},
+    {0x0800, 0x0080},
+    {0x0800, 0x0100},
+};
+
+int main(void) {
+    const char hello_world[] = "Hello World";
+
+    for(int i = 0; i < sizeof(hello_world); i++) {
+        ascii_screen[i] = hello_world[i];
+    }
+
+    PORT(0x0E) = 2;  // Clear the draw buffer.
+    PORT(0x11) = 0;
+    PORT(0x14) = 0;
+    for (uint16_t y = 0; y < 32; ++y) {
+        // Set Y
+        PORT(0x0D) = y;
+        // Set X mask
+        PORT(0x12) = cat[y][0];
+        PORT(0x13) = cat[y][1];
+        // Draw
+        PORT(0x0E) = 1;
+        // Flush
+        PORT(0x0E) = 4;
+    }
+    return 0;
+}

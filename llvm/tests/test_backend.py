@@ -332,3 +332,33 @@ def test_startup_clears_long_zero_runs_in_dirty_ram(
         assert cpu.pc == program.symbols["main"]
         assert cpu.ram[base - 1] == 0xffff
         assert list(cpu.ram[base:base + len(expected)]) == expected
+
+
+def test_constant_bitmap_goes_directly_to_pixel_ports(compile_program, tmp_path):
+    source = (Path(__file__).resolve().parents[1] / "examples/src/hardware/hello_world.c").read_text()
+    program = assemble_file(compile_program(source, tmp_path, opt="Oz"))
+    assert "cat" not in program.symbols
+    with CPU(program) as cpu:
+        cpu.run(max_cycles=200, breakpoints={program.symbols["main"]})
+        assert cpu.pc == program.symbols["main"]
+        assert cpu.ram[program.symbols["ascii_screen"]] == 0x20
+        cpu.run(max_cycles=10000)
+        writes = cpu.io_writes
+        assert [(a, v) for a, v in writes if a == 0x0d] == [(0x0d, y) for y in range(32)]
+        assert [v for a, v in writes if a == 0x0e] == [2] + [1, 4] * 32
+
+
+def test_constant_folding_preserves_address_and_volatile_memory(compile_program, tmp_path):
+    program = assemble_file(compile_program("""
+        typedef const unsigned int Pair[2];
+        static Pair a = {300, 444};
+        static const volatile unsigned int port = 17;
+        volatile unsigned int index = 1;
+        const unsigned int *volatile addr = a;
+        int main(void) { return a[0] + addr[index] + port; }
+    """, tmp_path, opt="Oz"))
+    with CPU(program) as cpu:
+        cpu.run(max_cycles=1000, breakpoints={program.symbols["main"]})
+        cpu.write(program.symbols["port"], 21)
+        cpu.run(max_cycles=1000)
+        assert cpu.registers[2] == 300 + 444 + 21

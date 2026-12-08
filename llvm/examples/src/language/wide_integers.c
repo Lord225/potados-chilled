@@ -1,16 +1,16 @@
-#include "potados.h"
+#include <stdint.h>
 
-volatile potados_u32 input = 0x12345678UL;
-volatile potados_u16 divisor = 257;
-volatile potados_u64 wide_input = 0x1020304050607080ULL;
+volatile uint32_t input = 0x12345678UL;
+volatile uint16_t divisor = 257;
+volatile uint64_t wide_input = 0x1020304050607080ULL;
 
-potados_u16 main(void) {
-    potados_u32 value = input;
-    potados_u64 wide_value = wide_input;
-    potados_u32 quotient = value / divisor;
-    potados_u32 remainder = value % divisor;
-    potados_u64 high_bits = wide_value >> 44;
+uint16_t main(void) {
+    uint32_t value = input;
+    uint64_t wide_value = wide_input;
+    uint32_t quotient = value / divisor;
+    uint32_t remainder = value % divisor;
+    uint64_t high_bits = wide_value >> 44;
 
     // Return the low 16 bits of the combined results.
-    return (potados_u16)(quotient ^ remainder ^ high_bits);
+    return (uint16_t)(quotient ^ remainder ^ high_bits);
 }

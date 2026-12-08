@@ -1,15 +1,15 @@
-#include "potados.h"
+#include <stdint.h>
 
-volatile potados_u16 input = 0x8001;
-volatile potados_u16 amount = 3;
+volatile uint16_t input = 0x8001;
+volatile uint16_t amount = 3;
 
-potados_u16 main(void) {
-    potados_u16 value = input;
-    potados_u16 shift_count = amount;
-    potados_u16 left_shift = value << shift_count;
-    potados_u16 logical_right = value >> shift_count;
-    potados_i16 arithmetic_right = (potados_i16)value >> shift_count;
+uint16_t main(void) {
+    uint16_t value = input;
+    uint16_t shift_count = amount;
+    uint16_t left_shift = value << shift_count;
+    uint16_t logical_right = value >> shift_count;
+    int16_t arithmetic_right = (int16_t)value >> shift_count;
 
     // Combine all three results into one return value.
-    return (potados_u16)(left_shift ^ logical_right ^ arithmetic_right);
+    return (uint16_t)(left_shift ^ logical_right ^ arithmetic_right);
 }

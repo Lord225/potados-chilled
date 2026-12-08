@@ -247,73 +247,125 @@ def compile_source(
             )
         check_data_layout(textual_input.read_text(encoding="utf-8"))
         check_word_profile(textual_input.read_text(encoding="utf-8"))
-        if llvm_link is not None:
+        runtime_ir = work / "runtime.ll"
+        exports: set[str] = set()
+        if runtime:
             assert clang is not None
-            runtime_ir = work / "runtime.ll"
             compile_native_c(
                 COMPILER / "runtime/potados-runtime.c",
                 runtime_ir,
                 clang=clang,
                 optimization=optimization,
             )
-            linked = work / "linked.ll"
+            # The runtime frontend emits ordinary C identifiers. Only public
+            # definitions can satisfy references from the application.
+            exports = set(
+                re.findall(
+                    r'^define (?!internal\b)[^@\n]*@"?(\w+)"?\(',
+                    runtime_ir.read_text(encoding="utf-8"),
+                    re.MULTILINE,
+                )
+            )
+
+        opt_flags = [
+            opt,
+            "-load-pass-plugin=" + str(module.resolve()),
+            "-S",
+            "-mtriple=unknown-unknown-none",
+            "-data-layout=" + DATA_LAYOUT,
+        ]
+        llc_flags = [
+            llc,
+            "-load=" + str(module.resolve()),
+            "-march=potados_chilled",
+            "-mcpu=generic",
+            "-filetype=asm",
+            "-verify-machineinstrs",
+            *flags,
+        ]
+
+        def candidate(level: str):
+            candidate_ir = work / f"{level}.ll"
+            generated = work / f"{level}.asm"
+            size_flags = ["-force-attribute=optsize"] if level in {"Os", "Oz"} else []
+            if level == "Oz":
+                size_flags.append("-force-attribute=minsize")
+            pipeline = "forceattrs,default<O2>" if size_flags else f"default<{level}>"
+            if fast_math:
+                pipeline = f"function(potados-expose-fpu),{pipeline},potados-lower-fpu"
             run(
-                [llvm_link, "-S", str(ir_source), str(runtime_ir), "-o", str(linked)],
+                [
+                    *opt_flags,
+                    *size_flags,
+                    f"-passes={pipeline}",
+                    str(ir_source),
+                    "-o",
+                    str(candidate_ir),
+                ],
                 verbose,
             )
-            ir_source = linked
-        # LLVM 23 removed the Os/Oz pipeline spellings. Its supported form is
-        # the O2 pipeline with function size attributes, including for IR input.
-        size_flags = (
-            ["-force-attribute=optsize"] if optimization in {"Os", "Oz"} else []
-        )
+            # Retain this intermediate even if entry point validation fails.
+            if level == optimization:
+                shutil.copyfile(candidate_ir, optimized)
+            check_entry(candidate_ir, flags)
+            run([*llc_flags, str(candidate_ir), "-o", str(generated)], verbose)
+            text = generated.read_text(encoding="utf-8")
+
+            # llc introduces calls such as __udivhi3 after IR optimization.
+            # Inspect the actual symbol operands, including address-taken uses.
+            if exports:
+                code = re.sub(r";[^\n]*", "", text)
+                defined = re.findall(
+                    r"^([\w.$]+):|^\.equ\s+([\w.$]+),", code, re.MULTILINE
+                )
+                needed = exports.intersection(re.findall(r"[\w.$]+", code))
+                for label, constant in defined:
+                    needed.discard(label or constant)
+                if needed:
+                    assert llvm_link is not None
+                    library = work / "selected-runtime.ll"
+                    run(
+                        [
+                            *opt_flags,
+                            *size_flags,
+                            "-internalize-public-api-list=" + ",".join(sorted(needed)),
+                            f"-passes=internalize,globaldce,{pipeline},globaldce",
+                            str(runtime_ir),
+                            "-o",
+                            str(library),
+                        ],
+                        verbose,
+                    )
+                    linked = work / f"{level}-linked.ll"
+                    run(
+                        [
+                            llvm_link,
+                            "-S",
+                            str(candidate_ir),
+                            str(library),
+                            "-o",
+                            str(linked),
+                        ],
+                        verbose,
+                    )
+                    candidate_ir = linked
+                    run([*llc_flags, str(candidate_ir), "-o", str(generated)], verbose)
+                    text = generated.read_text(encoding="utf-8")
+            return candidate_ir, text, assemble(text, filename=str(assembly))
+
+        best_ir, text, result = candidate(optimization)
         if optimization == "Oz":
-            size_flags.append("-force-attribute=minsize")
-        pipeline = (
-            "forceattrs,default<O2>" if size_flags else f"default<{optimization}>"
-        )
-        if fast_math:
-            pipeline = f"function(potados-expose-fpu),{pipeline},potados-lower-fpu"
-        run(
-            [
-                opt,
-                "-load-pass-plugin=" + str(module.resolve()),
-                "-S",
-                "-mtriple=unknown-unknown-none",
-                "-data-layout=" + DATA_LAYOUT,
-                *size_flags,
-                f"-passes={pipeline}",
-                str(ir_source),
-                "-o",
-                str(optimized),
-            ],
-            verbose,
-        )
-        check_entry(optimized, flags)
-        generated = work / "program.asm"
-        run(
-            [
-                llc,
-                "-load=" + str(module.resolve()),
-                "-march=potados_chilled",
-                "-mcpu=generic",
-                "-filetype=asm",
-                "-verify-machineinstrs",
-                *flags,
-                str(optimized),
-                "-o",
-                str(generated),
-            ],
-            verbose,
-        )
-        text = generated.read_text(encoding="utf-8")
-        if runtime:
-            text += "\n" + (COMPILER / "runtime/potados-mmio.asm").read_text(
-                encoding="utf-8"
-            )
-        # Assemble even for textual output: reject unresolved runtime references
-        # and unsupported assembly before reporting a successful compilation.
-        result = assemble(text, filename=str(assembly))
+            # On this word ISA, unrolling can eliminate an entire local array.
+            # Measure after instruction and pseudo-instruction expansion.
+            try:
+                speed_ir, speed_text, speed_result = candidate("O3")
+            except (AssemblerError, subprocess.CalledProcessError):
+                # An optional speed transformation may be unsupported by llc.
+                pass
+            else:
+                if max(speed_result.words, default=-1) < max(result.words, default=-1):
+                    best_ir, text, result = speed_ir, speed_text, speed_result
+        shutil.copyfile(best_ir, optimized)
         assembly.write_text(text, encoding="utf-8")
         if output_format != "asm":
             rendered = result.render(output_format)

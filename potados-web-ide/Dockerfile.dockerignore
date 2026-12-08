@@ -29,6 +29,9 @@ asm/build/
 !llvm/build_toolchain.py
 !llvm/examples/
 !llvm/examples/src/
+!llvm/examples/src/hardware/
+!llvm/examples/src/hardware/paint.c
+!llvm/examples/src/hardware/hello_world.c
 !llvm/examples/src/language/
 !llvm/examples/src/language/collatz.c
 !llvm/examples/src/language/newton_sqrt.c
@@ -43,3 +46,9 @@ asm/build/
 **/.venv/
 **/.pytest_cache/
 **/*.egg-info/
+
+!potados-web-ide/emulator/
+!potados-web-ide/emulator/Cargo.*
+!potados-web-ide/emulator/src/
+!potados-web-ide/emulator/src/**
+!potados-web-ide/emulator.css

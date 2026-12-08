@@ -5,11 +5,25 @@ import newtonSqrt from '../llvm/examples/src/language/newton_sqrt.c?raw';
 import bubbleSortC from '../llvm/examples/src/sorting/bubble_sort.c?raw';
 import hybridSort from '../llvm/examples/src/sorting/hybrid_sort.c?raw';
 
+import helloWorld from '../llvm/examples/src/hardware/hello_world.c?raw';
+import paint from '../llvm/examples/src/hardware/paint.c?raw';
+
+export const defaultTemplate = 'collatzC';
 export const templates = {
   hybrid: {
     label: 'Hybrid sort',
     entry: 'main.c',
     source: hybridSort,
+  },
+  helloWorld: {
+    label: 'Hello World',
+    entry: 'hello_world.c',
+    source: helloWorld,
+  },
+  paint: {
+    label: 'Paint',
+    entry: 'paint.c',
+    source: paint,
   },
   bubbleC: {
     label: 'Bubble Sort (C)',
@@ -25,6 +39,7 @@ export const templates = {
     label: 'Collatz Sequence (C)',
     entry: 'collatz.c',
     source: collatzC,
+    runtime: true,
   },
   collatz: {
     label: 'Collatz Sequence (assembly)',

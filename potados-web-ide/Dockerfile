@@ -1,14 +1,23 @@
+FROM rust:1-bookworm AS emulator
+WORKDIR /app/emulator
+RUN rustup target add wasm32-unknown-unknown
+COPY potados-web-ide/emulator/Cargo.* ./
+COPY potados-web-ide/emulator/src/ src/
+RUN cargo build --locked --target wasm32-unknown-unknown --release
+
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /app/potados-web-ide
 COPY potados-web-ide/package.json potados-web-ide/package-lock.json ./
 RUN npm ci
-COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/style.css ./
+COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/*.css ./
 COPY potados-web-ide/assets/ ./assets/
 COPY potados-web-ide/public/ ./public/
 COPY asm/examples/bubble_sort.asm asm/examples/collatz.asm /app/asm/examples/
+COPY llvm/examples/src/hardware/paint.c llvm/examples/src/hardware/hello_world.c /app/llvm/examples/src/hardware/
 COPY llvm/examples/src/language/collatz.c llvm/examples/src/language/newton_sqrt.c /app/llvm/examples/src/language/
 COPY llvm/examples/src/sorting/bubble_sort.c llvm/examples/src/sorting/hybrid_sort.c /app/llvm/examples/src/sorting/
-RUN npm run build
+COPY --from=emulator /app/emulator/target/wasm32-unknown-unknown/release/potados_web_emulator.wasm ./emulator/target/wasm32-unknown-unknown/release/potados_web_emulator.wasm
+RUN npm run build:frontend
 
 FROM ubuntu:24.04 AS toolchain
 RUN apt-get update \

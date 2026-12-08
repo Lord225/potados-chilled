@@ -1,9 +1,11 @@
 import * as monaco from 'monaco-editor/editor/editor.main.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import { loadWorkspace, openWorkspace, saveWorkspace } from './storage.js';
-import { templates } from './templates.js';
+import { defaultTemplate, templates } from './templates.js';
 import { registerCFeatures } from './c-language.js';
 import './style.css';
+import './pane-resizing.js';
+import { createEmulator } from './emulator.js';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
@@ -108,14 +110,56 @@ let toolchain = {};
 let db;
 let workspace;
 let draggedFile;
+const emulatorPath = ':device/Emulator';
+const emulatorSessions = new WeakMap();
+let visibleEmulator;
+
+function showEmulator(project) {
+  const pane = project.active === emulatorPath ? primaryEditor : project.side === emulatorPath ? sideEditor : null;
+  let session = emulatorSessions.get(project);
+  if (visibleEmulator && (!pane || visibleEmulator !== session)) {
+    visibleEmulator.hide();
+    visibleEmulator = null;
+  }
+  for (const editorPane of [primaryEditor, sideEditor]) {
+    editorPane.getContainerDomNode().hidden = editorPane === pane;
+  }
+  if (!pane) return;
+  if (!session) {
+    session = createEmulator(project);
+    emulatorSessions.set(project, session);
+  }
+  visibleEmulator = session;
+  session.root.onfocusin = () => { editor = pane; renderBuildAction(project); };
+  session.show(pane.getContainerDomNode().parentElement, project.result);
+}
+
+function openEmulator() {
+  const project = activeProject();
+  const entry = buildEntry(project);
+  if (entry && (!currentResult(project) || project.result?.entry !== entry ||
+      !Object.keys(project.result?.artifacts ?? {}).some((path) => path.endsWith('.hex')))) {
+    buildProject();
+  }
+  const pane = project.open.includes(emulatorPath) ? primaryEditor :
+    project.sideOpen.includes(emulatorPath) ? sideEditor : editor;
+  selectFile(emulatorPath, true, pane);
+}
 
 function newProject(name, template) {
-  const { entry, source } = templates[template];
+  const { entry, source, runtime = false } = templates[template];
   return {
     id: crypto.randomUUID(), name, files: { [entry]: source },
-    entry, optimization: defaultOptimization, mode: 'schematic', runtime: false, fastMath: false, revision: 0,
+    entry, optimization: defaultOptimization, mode: 'schematic', runtime, fastMath: false, revision: 0,
     open: [entry], active: entry, sideOpen: [], side: null, result: null,
   };
+}
+
+function starterProject() {
+  const project = newProject(templates[defaultTemplate].label, defaultTemplate);
+  project.sideOpen = [emulatorPath];
+  project.side = emulatorPath;
+  return project;
 }
 
 function status(message) {
@@ -160,7 +204,7 @@ function currentResult(project) {
 
 function getModel(project, path) {
   const entry = contentFor(project, path);
-  if (!entry || (!entry.editable && path.endsWith('.schem'))) return null;
+  if (path === emulatorPath || !entry || (!entry.editable && path.endsWith('.schem'))) return null;
   const key = modelKey(project, path);
   if (models.has(key)) return models.get(key);
   const language = path.endsWith('.asm') ? 'potados-asm' : path.endsWith('.md') ? 'markdown'
@@ -192,6 +236,7 @@ function mountFile(project, pane, path) {
 function showProject(project) {
   el('side-group').hidden = !project.side;
   if (!project.side && editor === sideEditor) editor = primaryEditor;
+  showEmulator(project);
   mountFile(project, primaryEditor, project.active);
   mountFile(project, sideEditor, project.side);
   render();
@@ -206,7 +251,8 @@ function selectFile(path, focus = true, pane = editor) {
   if (focus && path) editor = pane;
   showProject(project);
   if (focus && path) {
-    pane.focus();
+    if (path === emulatorPath) visibleEmulator.root.focus();
+    else pane.focus();
   }
 }
 
@@ -237,7 +283,9 @@ function makeFileDraggable(element, project, path, group = null) {
 
 function fileDropGroup(event) {
   if (!draggedFile || draggedFile.project !== activeProject() || !event.dataTransfer.types.includes('application/x-potados-file')) return null;
-  const bounds = editorGroups.getBoundingClientRect();
+  const divider = el('editor-divider');
+  const split = divider.getClientRects().length > 0;
+  const bounds = (split ? divider : editorGroups).getBoundingClientRect();
   return event.clientX >= bounds.left + bounds.width / 2 ? sideGroup : primaryGroup;
 }
 
@@ -268,6 +316,7 @@ editorGroups.addEventListener('drop', (event) => {
 
 function contentFor(project, path) {
   if (!path) return null;
+  if (path === emulatorPath) return { editable: false };
   if (Object.hasOwn(project.files, path)) return { text: project.files[path], editable: true };
   const assets = project.result?.artifacts ?? {};
   if (Object.hasOwn(assets, path)) return { text: assets[path], editable: false };
@@ -674,7 +723,7 @@ function manageProjects(initialProject = activeProject()) {
   el('delete-project').onclick = async () => {
     const project = selectedProject();
     const isLastProject = workspace.projects.length === 1;
-    const replacement = isLastProject ? `\nA fresh ${templates.hybrid.label} project will open.` : '';
+    const replacement = isLastProject ? `\nA fresh ${templates[defaultTemplate].label} project will open.` : '';
     if (!confirm(`Delete “${project.name}” and its local files?${replacement}`)) return;
 
     form.inert = true;
@@ -686,7 +735,7 @@ function manageProjects(initialProject = activeProject()) {
     }
 
     if (workspace.active === project.id) {
-      if (isLastProject) workspace.projects.push(newProject(templates.hybrid.label, 'hybrid'));
+      if (isLastProject) workspace.projects.push(starterProject());
       const next = workspace.projects[index] ?? workspace.projects.at(-1);
       workspace.active = next.id;
       editor = primaryEditor;
@@ -874,8 +923,8 @@ for (const pane of [primaryEditor, sideEditor]) {
 async function initialize() {
   db = await openWorkspace();
   workspace = await loadWorkspace(db);
-  if (!workspace) {
-    const project = newProject(templates.hybrid.label, 'hybrid');
+  if (!workspace?.projects.length) {
+    const project = starterProject();
     workspace = { active: project.id, projects: [project] };
   }
   if (!workspace.hybridSortRenamed) {
@@ -892,17 +941,29 @@ async function initialize() {
     status('Toolchain files unavailable.');
   }
 
+  el('open-emulator').onclick = openEmulator;
   el('open-project').onclick = () => openProjectPicker();
   el('manage-projects').onclick = () => manageProjects();
   el('template').replaceChildren(...Object.entries(templates).map(([id, { label }]) => new Option(label, id)));
+  const projectName = el('project-name');
+  const template = el('template');
+  let customName = false;
+  projectName.oninput = () => { customName = Boolean(projectName.value.trim()); };
+  function suggestName() {
+    if (!customName) projectName.value = templates[template.value].label;
+  }
+  template.onchange = suggestName;
   el('new-project').onclick = () => {
     el('project-form').reset();
+    template.value = defaultTemplate;
+    customName = false;
+    suggestName();
     el('project-dialog').returnValue = '';
     el('project-dialog').showModal();
   };
   el('project-dialog').onclose = () => {
     if (el('project-dialog').returnValue !== 'create') return;
-    const project = newProject(el('project-name').value.trim(), el('template').value);
+    const project = newProject(projectName.value.trim() || templates[template.value].label, template.value);
     workspace.projects.push(project);
     workspace.active = project.id;
     editor = primaryEditor;

@@ -97,6 +97,7 @@ class CType:
     volatile: bool = False
     tag: str = ""
     rank: int = 3
+    const: bool = False
 
     @property
     def target(self) -> CType:
@@ -233,7 +234,11 @@ class Compiler:
             return self.ctype(node.type, initializer)
         if isinstance(node, c_ast.TypeDecl):
             t = self.ctype(node.type, initializer)
-            return replace(t, volatile=t.volatile or "volatile" in (node.quals or []))
+            return replace(
+                t,
+                const=t.const or "const" in node.quals,
+                volatile=t.volatile or "volatile" in node.quals,
+            )
         if isinstance(node, c_ast.IdentifierType):
             names = node.names
             if len(names) == 1 and names[0] in self.typedefs:
@@ -266,8 +271,9 @@ class Compiler:
             )
             return CType("int", bits, "unsigned" not in names, rank=rank)
         if isinstance(node, c_ast.PtrDecl):
-            return pointer(
-                self.ctype(node.type), volatile="volatile" in (node.quals or [])
+            return replace(
+                pointer(self.ctype(node.type), volatile="volatile" in node.quals),
+                const="const" in node.quals,
             )
         if isinstance(node, c_ast.ArrayDecl):
             if node.dim is None:
@@ -852,6 +858,7 @@ class Compiler:
                 )
                 g.initializer = initializer  # pyright: ignore[reportAttributeAccessIssue]
                 g.linkage = "internal"
+                g.global_constant = True
                 return Value(
                     self.builder.call(self.address_op, [g]), pointer(typ.target)
                 )
@@ -1121,6 +1128,7 @@ class Compiler:
                     self.module, ir.ArrayType(I16, len(values)), name
                 )
                 storage.linkage = "internal"
+                storage.global_constant = True
                 storage.align = 2  # pyright: ignore[reportAttributeAccessIssue]
                 initializer = ir.Constant(
                     storage.value_type, [ir.Constant(I16, value) for value in values]
@@ -1180,6 +1188,16 @@ class Compiler:
             ):
                 self.store(address, typ, self.expression(init))
                 return
+            if typ.kind == "array" and isinstance(init, c_ast.Constant):
+                characters = self.string(init.value)
+                for index in range(typ.count):
+                    value = ord(characters[index]) if index < len(characters) else 0
+                    self.store(
+                        self.addr_add(address, index),
+                        typ.target,
+                        Value(ir.Constant(I16, value), SINT),
+                    )
+                return
             for index in range(typ.size):
                 self.store(
                     self.addr_add(address, index),
@@ -1187,21 +1205,12 @@ class Compiler:
                     Value(ir.Constant(I16, 0), UINT),
                 )
             if typ.kind == "array":
-                if isinstance(init, c_ast.Constant):
-                    values = [ord(c) for c in self.string(init.value)] + [0]
-                    for index, value in enumerate(values[: typ.count]):
-                        self.store(
-                            self.addr_add(address, index),
-                            typ.target,
-                            Value(ir.Constant(I16, value), SINT),
-                        )
-                else:
-                    for index, value in enumerate(init.exprs or []):
-                        self.local_initializer(
-                            self.addr_add(address, index * typ.target.size),
-                            typ.target,
-                            value,
-                        )
+                for index, value in enumerate(init.exprs or []):
+                    self.local_initializer(
+                        self.addr_add(address, index * typ.target.size),
+                        typ.target,
+                        value,
+                    )
             elif not isinstance(init, c_ast.InitList):
                 raise FrontendError("a string initializer requires an array")
             elif typ.kind == "struct":
@@ -1474,6 +1483,13 @@ class Compiler:
                         )
                     continue
                 g = ir.GlobalVariable(self.module, typ.llvm(), node.name)
+                element = typ
+                immutable, volatile = typ.const, typ.volatile
+                while element.kind == "array":
+                    element = element.target
+                    immutable |= element.const
+                    volatile |= element.volatile
+                g.global_constant = immutable and not volatile
                 g.align = 2  # pyright: ignore[reportAttributeAccessIssue]
                 if "static" in (node.storage or []):
                     g.linkage = "internal"

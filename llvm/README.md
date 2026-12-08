@@ -36,8 +36,10 @@ uv run python -m llvm.compiler.driver program.c -o program.asm
 just llvm-run program.asm
 ```
 
-The compiler defaults to `-Oz` for size. Pass another level, such as `-O2`, to override it. Use `-o program.hex` for a ROM image or `uv run potados-emulator debug program.asm` to step through the assembly.
+The compiler defaults to `-Oz` for size. It assembles both the size-oriented and `-O3` candidates and keeps the smaller ROM. Runtime linking includes the helpers referenced by the generated code and their dependencies. Pass another level, such as `-O2`, to override it. Use `-o program.hex` for a ROM image or `uv run potados-emulator debug program.asm` to step through the assembly.
 
 Try `just llvm-example newton_sqrt` to see Newton's method in binary16. With the driver, pass `--fast-math` to allow changes to rounding, signed zero, NaN and infinity behavior. The bundled RTL decodes the FPU instructions and returns zero for their results.
 
 On POTADOS, a C byte is one 16-bit RAM cell. Pointer arithmetic moves in cells, so adding 1 to an `int *` advances one RAM address.
+
+Optimized builds can embed reads from a `static const` table as instruction immediates when LLVM can determine the index. For small fixed-length loops like the Hello World bitmap traversal, this can save data RAM and startup ticks at the cost of a larger ROM. A table that still needs a runtime address is initialized in RAM.

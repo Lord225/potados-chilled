@@ -68,13 +68,13 @@ let Constraints = "$dst = $src" in {
   def SRAr : PInst<(outs GPR:$dst), (ins GPR:$src, GPR:$amount), [(set GPR:$dst, (sra GPR:$src, GPR:$amount))]> { let Defs = [R6]; }
 }
 let mayLoad = 1, Defs = [R6] in {
-  def LD16 : PInst<(outs GPR:$dst), (ins GPR:$ptr, i16imm:$offset)> { let Defs = []; }
+  def LD16 : PInst<(outs GPR:$dst), (ins ALL:$ptr, i16imm:$offset)> { let Defs = []; }
   def LDprivate : PInst<(outs GPR:$dst), (ins GPR:$ptr)>;
   def LDfi : PInst<(outs ALL:$dst), (ins i16imm:$fi, i16imm:$offset)> { let Defs = []; }
   def LDsp : PInst<(outs ALL:$dst), (ins i16imm:$offset)> { let Uses = [SP]; }
 }
 let mayStore = 1, Defs = [R6] in {
-  def ST16 : PInst<(outs), (ins ALL:$src, GPR:$ptr, i16imm:$offset)> { let Defs = []; }
+  def ST16 : PInst<(outs), (ins ALL:$src, ALL:$ptr, i16imm:$offset)> { let Defs = []; }
   def STprivate : PInst<(outs), (ins GPR:$src, GPR:$ptr)>;
   def STfi : PInst<(outs), (ins ALL:$src, i16imm:$fi, i16imm:$offset)> { let Defs = []; }
   def STsp : PInst<(outs), (ins ALL:$src, i16imm:$offset)> { let Uses = [SP]; }

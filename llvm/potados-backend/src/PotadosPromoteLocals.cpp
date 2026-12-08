@@ -12,6 +12,7 @@
 
 using namespace llvm;
 
+void registerPotadosConstantPasses(PassBuilder &PB);
 void registerPotadosFastMathPasses(PassBuilder &PB);
 
 namespace {
@@ -141,5 +142,6 @@ extern "C" LLVM_EXTERNAL_VISIBILITY PassPluginLibraryInfo llvmGetPassPluginInfo(
                   FPM.addPass(SimplifyCFGPass());
                   MPM.addPass(createModuleToFunctionPassAdaptor(std::move(FPM)));
                 });
+            registerPotadosConstantPasses(PB);
           }};
 }

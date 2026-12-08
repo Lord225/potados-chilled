@@ -321,7 +321,8 @@ public:
       text(".org 0");
       text("_start:");
       loadWordConstant("SP", InitialSP);
-      inst("JAL R7, __potados_init");
+      if (!Addresses.empty())
+        inst("JAL R7, __potados_init");
       inst("JAL R7, " + name(Entry));
       inst("HALT SHUT");
     }
@@ -347,6 +348,8 @@ public:
       report_fatal_error("unsupported POTADOS alias");
   }
   void emitEndOfAsmFile(Module &M) override {
+    if (Addresses.empty() && !NoStartup)
+      return;
     text("__potados_init:");
     // Keep short runs straight-line. Clear eight words per loop iteration to
     // amortize the branch cost, then emit ordinary stores for any tail.

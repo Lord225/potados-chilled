@@ -1,0 +1,50 @@
+.emulator { min-height: 0; min-width: 0; overflow: auto; padding: 14px; container-type: inline-size; outline: none; }
+.emu-controls, .emu-pad { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.emu-controls { margin-bottom: 14px; }
+.emu-controls label, .emu-debug label { color: var(--muted); font-size: 12px; }
+.emu-controls output { color: var(--accent); font: 12px ui-monospace, monospace; }
+.emu-controls button, .emu-pad button { font: 600 12px ui-monospace, monospace; }
+.emu-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(206px, 30%); gap: 16px; }
+.emu-bezel { display: grid; gap: 6px; background: #272d27; padding: 7px; border: 1px solid #495046; border-radius: 5px; }
+.emu-bezel canvas { width: 100%; height: auto; image-rendering: pixelated; background: #141a16; }
+.emu-pad { justify-content: center; margin: 10px 0; }
+.emu-pad button { touch-action: none; user-select: none; }
+.emu-debug { padding-left: 12px; border-left: 1px solid var(--border); }
+.emu-debug h3 { font-size: 13px; margin: 0 0 6px; }
+.emu-debug pre { margin: 4px 0 16px; line-height: 1.4; font-size: 12px; }
+.emu-debug input { font: 12px monospace; width: 6em; }
+@container (max-width: 530px) { .emu-layout { grid-template-columns: minmax(0, 1fr); } .emu-debug { padding: 0; border: 0; } }
+
+@font-face {
+  font-family: Minecraft;
+  src: url('./assets/Minecraft.otf') format('opentype');
+  font-display: swap;
+}
+@font-face {
+  font-family: Minecraft;
+  src: url('./assets/Minecraft-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-display: swap;
+}
+.emulator, .emulator button, .emulator label, .emulator select, .emulator output, .emulator input, .emu-debug pre {
+  font-family: Minecraft, monospace;
+}
+.emu-chat {
+  height: 12em;
+  overflow: auto;
+  padding: 5px 7px;
+  margin-bottom: 14px;
+  background: #101010c9;
+  color: #ffaa00;
+  font: 16px/1.15 Minecraft, monospace;
+  text-shadow: 2px 2px #3f2a00;
+}
+.emu-chat-line { overflow-wrap: anywhere; }
+.emu-prefix { color: #fff; white-space: pre; text-shadow: 2px 2px #3f3f3f; }
+.emu-prefix b { color: #ffcc00; text-shadow: 2px 2px #3f3300; }
+.emu-outcome { color: #ff5533; text-shadow: 2px 2px #3f1510; }
+
+.emu-rom { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.emu-rom label { display: flex; align-items: center; gap: 8px; }
+.emu-rom input[name="path"] { width: clamp(9em, 28cqw, 26em); }
+.emu-rom-message { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }

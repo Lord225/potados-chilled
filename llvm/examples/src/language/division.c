@@ -1,19 +1,19 @@
-#include "potados.h"
+#include <stdint.h>
 
-volatile potados_u16 dividend = 65535;
-volatile potados_u16 divisor = 257;
-volatile potados_i16 signed_dividend = -12345;
-volatile potados_i16 signed_divisor = 37;
+volatile uint16_t dividend = 65535;
+volatile uint16_t divisor = 257;
+volatile int16_t signed_dividend = -12345;
+volatile int16_t signed_divisor = 37;
 
-potados_u16 main(void) {
-    potados_u16 unsigned_dividend = dividend;
-    potados_u16 unsigned_divisor = divisor;
-    potados_i16 signed_dividend_value = signed_dividend;
-    potados_i16 signed_divisor_value = signed_divisor;
+uint16_t main(void) {
+    uint16_t unsigned_dividend = dividend;
+    uint16_t unsigned_divisor = divisor;
+    int16_t signed_dividend_value = signed_dividend;
+    int16_t signed_divisor_value = signed_divisor;
 
-    potados_u16 quotient = unsigned_dividend / unsigned_divisor;
-    potados_u16 remainder = unsigned_dividend % unsigned_divisor;
-    potados_i16 signed_quotient = signed_dividend_value / signed_divisor_value;
-    potados_i16 signed_remainder = signed_dividend_value % signed_divisor_value;
-    return (potados_u16)(quotient + remainder + signed_quotient + signed_remainder);
+    uint16_t quotient = unsigned_dividend / unsigned_divisor;
+    uint16_t remainder = unsigned_dividend % unsigned_divisor;
+    int16_t signed_quotient = signed_dividend_value / signed_divisor_value;
+    int16_t signed_remainder = signed_dividend_value % signed_divisor_value;
+    return (uint16_t)(quotient + remainder + signed_quotient + signed_remainder);
 }

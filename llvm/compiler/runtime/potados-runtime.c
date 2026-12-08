@@ -5,7 +5,6 @@
  * Division by zero is undefined at the language level; these helpers return
  * an all-ones quotient and leave the dividend as the remainder.
  */
-#include "potados.h"
 
 #define NOINLINE __attribute__((noinline))
 #define DEFINE_DIVISION(U, S, WIDTH, SUFFIX)                                     \
@@ -76,4 +75,13 @@ NOINLINE void *memset(void *destination, int value, __SIZE_TYPE__ count) {
     unsigned char *dst = destination;
     for (__SIZE_TYPE__ i = 0; i < count; ++i) dst[i] = (unsigned char)value;
     return destination;
+}
+
+/* Compatibility entry points for programs that declare the MMIO functions. */
+unsigned int potados_mmio_read(unsigned int address) {
+    return *(volatile unsigned int *)address;
+}
+
+void potados_mmio_write(unsigned int address, unsigned int value) {
+    *(volatile unsigned int *)address = value;
 }

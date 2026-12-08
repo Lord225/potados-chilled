@@ -245,18 +245,18 @@ Addresses and displacements count **16-bit words**. The word after
 | `0x09`          | Output Port 1   | DEBUG                                           |
 | `0x0A`          | Output Port 2   |                                                 |
 | `0x0B`          | Output Port 3   |                                                 |
-| `0x0C`          | `XY`            | Packed pixel coordinates                        |
-| `0x0D`          | `COMMAND`       | Screen command with draw, clear, and flush bits |
-| `0x0E`          | `Y_MASK1`       | Bits 0–15 of the Y mask                         |
-| `0x0F`          | `Y_MASK2`       | Bits 16–31 of the Y mask                        |
-| `0x10`          | `X_MASK1`       | Bits 0–15 of the X mask                         |
-| `0x11`          | `X_MASK2`       | Bits 16–31 of the X mask                        |
-| `0x12`          | `X_MASK3`       | Bits 32–47 of the X mask                        |
-| `0x13`          | `X_MASK4`       | Bits 48–63 of the X mask                        |
-| `0x14`          | `INPUT_STATUS`  | Pending input                                   |
-| `0x15`          | `INPUT_ACK`     | Acknowledge input                               |
-| `0x16`          | `SCREEN_STATUS` | Screen command status                           |
-| `0x17`          | Reserved        |                                                 |
+| `0x0C`          | `X`             | Pixel X coordinate                              |
+| `0x0D`          | `Y`             | Pixel Y coordinate                              |
+| `0x0E`          | `COMMAND`       | Screen command with draw, clear, and flush bits |
+| `0x0F`          | `Y_MASK1`       | Bits 0–15 of the Y mask                         |
+| `0x10`          | `Y_MASK2`       | Bits 16–31 of the Y mask                        |
+| `0x11`          | `X_MASK1`       | Bits 0–15 of the X mask                         |
+| `0x12`          | `X_MASK2`       | Bits 16–31 of the X mask                        |
+| `0x13`          | `X_MASK3`       | Bits 32–47 of the X mask                        |
+| `0x14`          | `X_MASK4`       | Bits 48–63 of the X mask                        |
+| `0x15`          | `INPUT_STATUS`  | Pending input                                   |
+| `0x16`          | `INPUT_ACK`     | Acknowledge input                               |
+| `0x17`          | `SCREEN_STATUS` | Screen command status                           |
 | `0x18`          | `TICKS`         | Ticks elapsed                                   |
 | `0x19`          | `TIMER_PERIOD`  | Interval in timer ticks                         |
 | `0x1A`          | `TIMER_CONTROL` | Timer control register                          |
@@ -349,19 +349,18 @@ four selected pixels are `(1, 2)`, `(3, 2)`, `(1, 4)`, and `(3, 4)`.
 
 #### Single-pixel selection
 
-`XY` (`0x0C`) selects a single pixel. Pack the coordinates as
-`(x << 5) | y`.
+Write the column and row to the two coordinate registers to select a pixel.
 
-| Bits | Field      | Range |
-| ---- | ---------- | ----- |
-| 10–5 | X (column) | 0–63  |
-| 4–0  | Y (row)    | 0–31  |
+| Address | Register | Coordinate | Range |
+| ------- | -------- | ---------- | ----- |
+| `0x0C`  | `X`      | Column     | 0–63  |
+| `0x0D`  | `Y`      | Row        | 0–31  |
 
-For example, write `0x0143` to select column 10, row 3.
+For example, write 10 to `X` and 3 to `Y` to select column 10, row 3.
 
 #### Commands and status
 
-`COMMAND` (`0x0D`) is a 16-bit write register. In this proposed layout,
+`COMMAND` (`0x0E`) is a 16-bit write register. In this proposed layout,
 write one command mask at a time.
 
 | Bit | Mask     | Command | Effect                                                           |
@@ -372,8 +371,8 @@ write one command mask at a time.
 
 ### INPUT_STATUS, INPUT_ACK
 
-Poll `INPUT_STATUS` (`0x14`) to see which input ports have pending data.
-Read the indicated port, then write `INPUT_ACK` (`0x15`) to clear its
+Poll `INPUT_STATUS` (`0x15`) to see which input ports have pending data.
+Read the indicated port, then write `INPUT_ACK` (`0x16`) to clear its
 pending indication.
 
 ### Timer
@@ -384,27 +383,20 @@ Read `TICKS` (`0x18`) to measure elapsed time in ticks.
 `START`, `STOP`, or `RESET` per write and include the desired `SPEED`
 field in the same word.
 
-| Bits | Mask     | Field    | Effect                                       |
-| ---- | -------- | -------- | -------------------------------------------- |
-| 0    | `0x0001` | `START`  | Start or resume counting.                    |
-| 1    | `0x0002` | `STOP`   | Pause counting and retain the current count. |
-| 2    | `0x0004` | `RESET`  | Set the timer count to zero.                 |
-| 5–3  | `0x0038` | `SPEED`  | Select the interval between timer ticks.     |
-| 15–6 | `0xFFC0` | Reserved | Write zero.                                  |
-
-One Minecraft tick is 0.05 seconds at 20 ticks per second. The timer
-advances by one tick after each interval.
-
-| `SPEED` bits | Control word field | Minecraft ticks per timer tick | Seconds per timer tick |
-| ------------ | ------------------ | ------------------------------ | ---------------------- |
-| `000`        | `0x0000`           | 6                              | 0.30                   |
-| `001`        | `0x0008`           | 8                              | 0.40                   |
-| `010`        | `0x0010`           | 12                             | 0.60                   |
-| `011`        | `0x0018`           | 14                             | 0.70                   |
-| `100`        | `0x0020`           | 16                             | 0.80                   |
-| `101`        | `0x0028`           | 18                             | 0.90                   |
-| `110`        | `0x0030`           | 20                             | 1.00                   |
-| `111`        | `0x0038`           | Reserved                       |                        |
+| Bits | Field    | Value | Meaning                                           |
+| ---- | -------- | ----- | ------------------------------------------------- |
+| 15–6 | Reserved | `0`   | Write zeros to these bits.                        |
+| 5–3  | `SPEED`  | `000` | Advance once every 6 Minecraft ticks.             |
+| 5–3  | `SPEED`  | `001` | Advance once every 8 Minecraft ticks.             |
+| 5–3  | `SPEED`  | `010` | Advance once every 12 Minecraft ticks.            |
+| 5–3  | `SPEED`  | `011` | Advance once every 14 Minecraft ticks.            |
+| 5–3  | `SPEED`  | `100` | Advance once every 16 Minecraft ticks.            |
+| 5–3  | `SPEED`  | `101` | Advance once every 18 Minecraft ticks.            |
+| 5–3  | `SPEED`  | `110` | Advance once every 20 Minecraft ticks (1 second). |
+| 5–3  | `SPEED`  | `111` | Reserved speed setting.                           |
+| 2    | `RESET`  | `1`   | Set the timer count to zero.                      |
+| 1    | `STOP`   | `1`   | Pause the timer and retain the current count.     |
+| 0    | `START`  | `1`   | Start or resume counting.                         |
 
 For a one-shot delay, write the number of timer ticks to `TIMER_PERIOD`
 (`0x19`), start the timer, and poll `TIMER_STATUS` (`0x1B`) for expiry.

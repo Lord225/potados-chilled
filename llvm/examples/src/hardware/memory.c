@@ -1,10 +1,10 @@
-#include "potados.h"
+#include <stdint.h>
 
 unsigned char values[] = {9, 2, 7, 4, 1, 8};
 
 struct Record {
     unsigned char tag;
-    potados_u16 value;
+    uint16_t value;
     unsigned char flags;
 };
 
@@ -13,10 +13,10 @@ struct Record records[] = {
     {2, 0x00FF, 1},
 };
 
-potados_u16 main(void) {
-    const potados_u16 count = sizeof(values) / sizeof(values[0]);
-    for (potados_u16 end = count; end > 1; --end) {
-        for (potados_u16 i = 1; i < end; ++i) {
+uint16_t main(void) {
+    const uint16_t count = sizeof(values) / sizeof(values[0]);
+    for (uint16_t end = count; end > 1; --end) {
+        for (uint16_t i = 1; i < end; ++i) {
             if (values[i - 1] > values[i]) {
                 unsigned char left = values[i - 1];
                 values[i - 1] = values[i];
@@ -25,8 +25,8 @@ potados_u16 main(void) {
         }
     }
 
-    potados_u16 sum = 0;
-    for (potados_u16 i = 0; i < count; ++i) {
+    uint16_t sum = 0;
+    for (uint16_t i = 0; i < count; ++i) {
         sum += values[i];
     }
 

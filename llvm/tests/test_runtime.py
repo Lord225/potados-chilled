@@ -178,3 +178,34 @@ def test_compiled_memory_helpers_preserve_native_cells_and_overlap(
         assert cpu.ram[pointer_address] == 0x7F
         assert cpu.registers[2] == 42
         assert cpu.registers[1] == 0x0800
+
+
+def test_runtime_and_size_optimization_rom_footprint(compile_program, tmp_path):
+    source = """
+        #include <stdint.h>
+        volatile int *ascii_base = (int *)0x20;
+        const int ASCII_SIZE = 32;
+        int main(void) {
+            const char hello_world[] = "Hello World";
+            for (int i = 0; i < sizeof(hello_world); i++)
+                ascii_base[i] = hello_world[i];
+            return 0;
+        }
+    """
+    def words(opt, runtime):
+        asm = compile_program(source, tmp_path, opt=opt, runtime=runtime)
+        return assemble_file(asm).words
+
+    oz = words("Oz", True)
+    assert oz == words("Oz", False)
+    assert len(oz) <= len(words("O3", True)) < 1024
+
+
+def test_runtime_links_backend_libcall_and_its_private_dependency(compile_program, tmp_path):
+    asm = compile_program("""
+        volatile unsigned int a = 265, b = 6;
+        int main(void) { return a / b; }
+    """, tmp_path, opt="O0", runtime=True)
+    symbols = assemble_file(asm).symbols
+    assert "__udivhi3" in symbols and "potados_udivmodhi" in symbols
+    assert not {"__udivdi3", "__umodhi3", "memset", "potados_mmio_write"} & symbols.keys()
