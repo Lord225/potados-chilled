@@ -263,6 +263,13 @@ def test_binary16_fast_math_uses_a_reciprocal(compile_program, tmp_path, fast_ma
     assert ("FMUL" in opcodes) == fast_math
 
 
+def test_shaded_cube_fast_math_lowers_vectorized_arithmetic(compile_program, tmp_path):
+    example = Path(__file__).resolve().parents[1] / "examples/src/hardware/shaded_cube.c"
+    output = compile_program(example.read_text(), tmp_path, opt="O3", fast_math=True)
+    opcodes = {entry.source.split()[0].upper() for entry in assemble_file(output).listing}
+    assert {"FMUL", "FADD", "FSUB"} <= opcodes
+
+
 def test_full_word_multiplication_by_three_uses_shift_and_add(compile_program, tmp_path):
     output = compile_program("""
         volatile unsigned input = 0xfff1;

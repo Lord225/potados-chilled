@@ -39,6 +39,11 @@ public:
   PotadosPassConfig(PotadosTargetMachine &TM, PassManagerBase &PM)
       : TargetPassConfig(TM, PM) {}
 
+  void addPreEmitPass() override {
+    if (getOptLevel() != CodeGenOptLevel::None)
+      addPass(createPotadosReuseMemoryValuesPass());
+  }
+
   bool addInstSelector() override {
     addPass(createPotadosISelDag(getTM<PotadosTargetMachine>(), getOptLevel()));
     return false;

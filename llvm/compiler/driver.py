@@ -292,7 +292,12 @@ def compile_source(
                 size_flags.append("-force-attribute=minsize")
             pipeline = "forceattrs,default<O2>" if size_flags else f"default<{level}>"
             if fast_math:
-                pipeline = f"function(potados-expose-fpu),{pipeline},potados-lower-fpu"
+                # Optimization can pack half arithmetic into vectors. The FPU
+                # lowering pass maps scalar operations to native word calls.
+                pipeline = (
+                    f"function(potados-expose-fpu),{pipeline},"
+                    "function(scalarizer),potados-lower-fpu"
+                )
             run(
                 [
                     *opt_flags,

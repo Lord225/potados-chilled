@@ -14,6 +14,7 @@ class PotadosTargetMachine;
 class PassRegistry;
 class Target;
 Target &getThePotadosTarget();
+FunctionPass *createPotadosReuseMemoryValuesPass();
 FunctionPass *createPotadosISelDag(PotadosTargetMachine &, CodeGenOptLevel);
 void initializePotadosAsmPrinterPass(PassRegistry &);
 void initializePotadosDAGToDAGISelLegacyPass(PassRegistry &);

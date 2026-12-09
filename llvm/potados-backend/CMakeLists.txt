@@ -45,6 +45,7 @@ add_llvm_library(Potados MODULE BUILDTREE_ONLY
   src/PotadosInstrInfo.cpp
   src/PotadosMC.cpp
   src/PotadosPromoteLocals.cpp
+  src/PotadosReuseMemoryValues.cpp
   src/PotadosRegisterInfo.cpp
   src/PotadosSelectionDAGInfo.cpp
   src/PotadosSubtarget.cpp

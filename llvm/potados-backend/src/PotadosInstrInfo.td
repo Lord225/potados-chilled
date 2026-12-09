@@ -68,13 +68,15 @@ let Constraints = "$dst = $src" in {
   def SRLr : PInst<(outs GPR:$dst), (ins GPR:$src, GPR:$amount), [(set GPR:$dst, (srl GPR:$src, GPR:$amount))]> { let Defs = [R6]; }
   def SRAr : PInst<(outs GPR:$dst), (ins GPR:$src, GPR:$amount), [(set GPR:$dst, (sra GPR:$src, GPR:$amount))]> { let Defs = [R6]; }
 }
-let mayLoad = 1, Defs = [R6] in {
+// DAG pattern ordering compares instruction count before CodeSize. Use its
+// last tie-break to prefer register operations; Size still describes the ROM.
+let CodeSize = 1, mayLoad = 1, Defs = [R6] in {
   def LD16 : PInst<(outs GPR:$dst), (ins ALL:$ptr, i16imm:$offset)> { let Defs = []; }
   def LDprivate : PInst<(outs GPR:$dst), (ins GPR:$ptr)>;
   def LDfi : PInst<(outs ALL:$dst), (ins i16imm:$fi, i16imm:$offset)> { let Defs = []; }
   def LDsp : PInst<(outs ALL:$dst), (ins i16imm:$offset)> { let Uses = [SP]; }
 }
-let mayStore = 1, Defs = [R6] in {
+let CodeSize = 1, mayStore = 1, Defs = [R6] in {
   def ST16 : PInst<(outs), (ins ALL:$src, ALL:$ptr, i16imm:$offset)> { let Defs = []; }
   def STprivate : PInst<(outs), (ins GPR:$src, GPR:$ptr)>;
   def STfi : PInst<(outs), (ins ALL:$src, i16imm:$fi, i16imm:$offset)> { let Defs = []; }
