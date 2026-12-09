@@ -128,6 +128,26 @@ class PotadosAsmPrinter final : public AsmPrinter {
     return "__potados_" + Purpose.str() + "_" + name(MF->getName()) + "_" +
            std::to_string(LocalLabel++);
   }
+  // Loop rotation can leave an entry test on an already initialized counter.
+  // Only trust the nearest physical definition within this straight-line block.
+  std::optional<uint16_t> constantBefore(const MachineInstr &Branch,
+                                         Register Reg) const {
+    if (Reg == Potados::ZERO)
+      return 0;
+    const auto *TRI = MF->getSubtarget().getRegisterInfo();
+    auto It = Branch.getIterator();
+    while (It != Branch.getParent()->instr_begin()) {
+      const auto &MI = *--It;
+      if (MI.isCall() || MI.isInlineAsm() || MI.isTerminator())
+        break;
+      if (!MI.modifiesRegister(Reg, TRI))
+        continue;
+      if (MI.getOpcode() == Potados::LI && MI.getOperand(0).getReg() == Reg)
+        return static_cast<uint16_t>(MI.getOperand(1).getImm());
+      break;
+    }
+    return std::nullopt;
+  }
   // Canonicalize all ten integer predicates to the six hardware predicates.
   std::string compare(unsigned CC, std::string &A, std::string &B,
                       bool Branch) {
@@ -562,8 +582,18 @@ public:
       inst("JMP " + O(0));
       return;
     case Potados::BRCC: {
+      auto CC = MI->getOperand(3).getImm();
+      if (CC == ISD::SETEQ || CC == ISD::SETNE) {
+        auto A = constantBefore(*MI, MI->getOperand(0).getReg());
+        auto B = constantBefore(*MI, MI->getOperand(1).getReg());
+        if (A && B) {
+          if ((*A == *B) == (CC == ISD::SETEQ))
+            inst("JMP " + O(2));
+          return;
+        }
+      }
       std::string A = O(0), B = O(1),
-                  C = compare(MI->getOperand(3).getImm(), A, B, true);
+                  C = compare(CC, A, B, true);
       inst(C + " " + A + ", " + B + ", " + O(2));
       return;
     }

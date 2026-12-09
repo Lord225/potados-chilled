@@ -80,7 +80,7 @@ monaco.editor.defineTheme('gruvbox-dark-hard', {
 });
 
 const el = (id) => document.getElementById(id);
-const defaultOptimization = 'Oz';
+const defaultOptimization = 'O3';
 const editorOptions = {
   automaticLayout: true,
   fontFamily: 'ui-monospace, Consolas, monospace',
@@ -147,10 +147,10 @@ function openEmulator() {
 }
 
 function newProject(name, template) {
-  const { entry, source, runtime = false } = templates[template];
+  const { entry, source, runtime = false, optimization = defaultOptimization } = templates[template];
   return {
     id: crypto.randomUUID(), name, files: { [entry]: source },
-    entry, optimization: defaultOptimization, mode: 'schematic', runtime, fastMath: false, revision: 0,
+    entry, optimization, mode: 'schematic', runtime, fastMath: false, revision: 0,
     open: [entry], active: entry, sideOpen: [], side: null, result: null,
   };
 }

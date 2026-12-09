@@ -36,7 +36,7 @@ uv run python -m llvm.compiler.driver program.c -o program.asm
 just llvm-run program.asm
 ```
 
-The compiler defaults to `-Oz` for size. It assembles both the size-oriented and `-O3` candidates and keeps the smaller ROM. Runtime linking includes the helpers referenced by the generated code and their dependencies. Pass another level, such as `-O2`, to override it. Use `-o program.hex` for a ROM image or `uv run potados-emulator debug program.asm` to step through the assembly.
+The compiler defaults to `-O3` for speed. With `-Oz`, it assembles both the size-oriented and `-O3` candidates and keeps the smaller ROM. Runtime linking includes the helpers referenced by the generated code and their dependencies. Pass another level, such as `-O2`, to override it. Use `-o program.hex` for a ROM image or `uv run potados-emulator debug program.asm` to step through the assembly.
 
 Try `just llvm-example newton_sqrt` to see Newton's method in binary16. With the driver, pass `--fast-math` to allow changes to rounding, signed zero, NaN and infinity behavior. The bundled RTL decodes the FPU instructions and returns zero for their results.
 

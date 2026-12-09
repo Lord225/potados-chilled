@@ -71,7 +71,7 @@ c-compile source output *flags:
     source=$1
     output=$2
     shift 2
-    default_opt=("${C_OPT:--Oz}")
+    default_opt=("${C_OPT:--O3}")
     for flag in "$@"; do
         case "$flag" in -O[0123sz]) default_opt=(); break ;; esac
     done
@@ -83,7 +83,7 @@ llvm-quicksort-schematic: llvm-build-backend
     just schematic llvm/examples/build/quicksort-mc/quicksort.asm llvm/examples/build/quicksort-mc/quicksort.schem
 
 # Compile a maintained C example.
-llvm-example name="sample" opt="-Oz":
+llvm-example name="sample" opt="-O3":
     #!/usr/bin/env bash
     set -eu
     shopt -s nullglob

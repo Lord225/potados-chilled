@@ -28,14 +28,36 @@ public:
       return CurDAG->getRegister(Potados::ZERO, MVT::i16);
     return materialize(V, DL);
   }
-  // Testing a single bit against zero can use the native sign comparison.
-  // Shift that bit into bit 15; no register is needed to hold the mask.
-  void foldBitTest(SDValue &LHS, SDValue RHS, SDValue &CC, const SDLoc &DL) {
+  void foldComparison(SDValue &LHS, SDValue &RHS, SDValue &CC, const SDLoc &DL) {
     auto Pred = cast<ConstantSDNode>(CC)->getZExtValue();
+    // The hardware can test the sign directly against ZERO.
+    bool Swap = isAllOnesConstant(LHS);
+    auto SignedPred = static_cast<ISD::CondCode>(Pred);
+    if (Swap)
+      SignedPred = ISD::getSetCCSwappedOperands(SignedPred);
+    if ((Swap || isAllOnesConstant(RHS)) &&
+        (SignedPred == ISD::SETLE || SignedPred == ISD::SETGT)) {
+      if (Swap)
+        std::swap(LHS, RHS);
+      RHS = CurDAG->getConstant(0, DL, MVT::i16);
+      CC = CurDAG->getConstant(SignedPred == ISD::SETLE ? ISD::SETLT : ISD::SETGE,
+                               DL, MVT::i16);
+      return;
+    }
     if ((Pred != ISD::SETEQ && Pred != ISD::SETNE) || !isNullConstant(RHS) ||
         LHS.getOpcode() != ISD::AND || !LHS.hasOneUse())
       return;
     auto *Mask = dyn_cast<ConstantSDNode>(LHS.getOperand(1));
+    if (Mask && Mask->getAPIntValue().isMask() && LHS.getOperand(1).hasOneUse()) {
+      // Discard the upper bits in one shift instead of loading an AND mask.
+      unsigned Shift = Mask->getAPIntValue().countl_zero();
+      LHS = materialize(LHS.getOperand(0), DL);
+      if (Shift)
+        LHS = SDValue(CurDAG->getMachineNode(
+                          Potados::SHLi, DL, MVT::i16, LHS,
+                          CurDAG->getTargetConstant(Shift, DL, MVT::i16)), 0);
+      return;
+    }
     // A small mask already fits one LI and can be shared or hoisted.
     if (!Mask || isInt<8>(Mask->getSExtValue()) ||
         !Mask->getAPIntValue().isPowerOf2())
@@ -76,19 +98,25 @@ public:
       MaterializeAt(2);
     }
     if (N->getOpcode() == PotadosISD::SETCC) {
-      foldBitTest(Ops[0], Ops[1], Ops[2], DL);
+      foldComparison(Ops[0], Ops[1], Ops[2], DL);
       Ops[0] = readOperand(Ops[0], DL);
       Ops[1] = readOperand(Ops[1], DL);
     }
     if (N->getOpcode() == PotadosISD::BR_CC) {
-      foldBitTest(Ops[1], Ops[2], Ops[4], DL);
+      foldComparison(Ops[1], Ops[2], Ops[4], DL);
       Ops[1] = readOperand(Ops[1], DL);
       Ops[2] = readOperand(Ops[2], DL);
     }
     bool Binary = false;
     switch (N->getOpcode()) {
-    case ISD::ADD:
     case ISD::SUB:
+      if (isNullConstant(Ops[0])) {
+        CurDAG->SelectNodeTo(N, Potados::SUB, MVT::i16, readOperand(Ops[0], DL),
+                             materialize(Ops[1], DL));
+        return;
+      }
+      [[fallthrough]];
+    case ISD::ADD:
     case ISD::AND:
     case ISD::OR:
     case ISD::XOR:
@@ -171,8 +199,17 @@ public:
     case ISD::MUL: {
       if (CurDAG->computeKnownBits(N->getOperand(0)).getMaxValue().ule(255) &&
           CurDAG->computeKnownBits(N->getOperand(1)).getMaxValue().ule(255)) {
-        CurDAG->SelectNodeTo(N, Potados::MUL8, MVT::i16, N->getOperand(0),
-                             N->getOperand(1));
+        auto LowByte = [&](SDValue V) {
+          // MUL ignores the high byte of each source register.
+          if (V.getOpcode() == ISD::AND) {
+            auto *Mask = dyn_cast<ConstantSDNode>(V.getOperand(1));
+            if (Mask && (Mask->getZExtValue() & 255) == 255)
+              V = V.getOperand(0);
+          }
+          return materialize(V, DL);
+        };
+        CurDAG->SelectNodeTo(N, Potados::MUL8, MVT::i16, LowByte(N->getOperand(0)),
+                             LowByte(N->getOperand(1)));
         return;
       }
       SDValue Value = N->getOperand(0);

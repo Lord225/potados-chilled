@@ -1523,7 +1523,7 @@ def compile_c(
     *,
     clang: str = "clang",
     include_dirs: list[str | Path] | None = None,
-    optimization: str = "Oz",
+    optimization: str = "O3",
     env: dict[str, str] | None = None,
 ) -> Path:
     """Preprocess C with Clang, then emit native-word LLVM target-operation IR."""

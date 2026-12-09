@@ -7,6 +7,8 @@ import hybridSort from '../llvm/examples/src/sorting/hybrid_sort.c?raw';
 
 import helloWorld from '../llvm/examples/src/hardware/hello_world.c?raw';
 import paint from '../llvm/examples/src/hardware/paint.c?raw';
+import cube from '../llvm/examples/src/hardware/cube.c?raw';
+import shadedCube from '../llvm/examples/src/hardware/shaded_cube.c?raw';
 
 export const defaultTemplate = 'collatzC';
 export const templates = {
@@ -24,6 +26,17 @@ export const templates = {
     label: 'Paint',
     entry: 'paint.c',
     source: paint,
+  },
+  cube: {
+    label: 'Wireframe cube',
+    entry: 'cube.c',
+    source: cube,
+  },
+  shadedCube: {
+    label: '3d cube',
+    entry: 'shaded_cube.c',
+    source: shadedCube,
+    optimization: 'Oz',
   },
   bubbleC: {
     label: 'Bubble Sort (C)',

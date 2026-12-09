@@ -34,9 +34,10 @@ def pstoreword : SDNode<"PotadosISD::STORE_WORD", SDT_PStore,
 def pcallstart : SDNode<"ISD::CALLSEQ_START", SDT_PCallStart, [SDNPHasChain, SDNPOutGlue]>;
 def pcallend : SDNode<"ISD::CALLSEQ_END", SDT_PCallEnd, [SDNPHasChain, SDNPOptInGlue, SDNPOutGlue]>;
 def brtarget : Operand<OtherVT>;
-foreach Op = ["ADD", "SUB", "AND", "OR", "XOR", "FADD", "FSUB", "FMUL", "FDIV"] in {
+foreach Op = ["ADD", "AND", "OR", "XOR", "FADD", "FSUB", "FMUL", "FDIV"] in {
   def Op : PInst<(outs GPR:$dst), (ins GPR:$lhs, GPR:$rhs)>;
 }
+def SUB : PInst<(outs GPR:$dst), (ins ALL:$lhs, GPR:$rhs)>;
 foreach Op = ["ITOF", "FTOI", "FTOU"] in {
   def Op : PInst<(outs GPR:$dst), (ins GPR:$src)>;
 }

@@ -22,7 +22,7 @@ from .frontend import DATA_LAYOUT, compile_c
 COMPILER = Path(__file__).resolve().parent
 ROOT = COMPILER.parent
 CompileFormat = Literal["asm", "hex", "annotated-hex", "binary"]
-DEFAULT_OPTIMIZATION = "Oz"
+DEFAULT_OPTIMIZATION = "O3"
 
 
 def tool(name: str, build: Path, override: str | None = None) -> str:

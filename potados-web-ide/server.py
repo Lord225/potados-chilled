@@ -232,7 +232,7 @@ def validate(request):
         or not entry.endswith((".c", ".asm"))
     ):
         raise ValueError("Select a C or assembly source file from the project.")
-    optimization = request.get("optimization", "Oz")
+    optimization = request.get("optimization", "O3")
     if optimization not in ("O0", "O1", "O2", "O3", "Os", "Oz"):
         raise ValueError("Choose a supported optimization level.")
     for name, source in files.items():

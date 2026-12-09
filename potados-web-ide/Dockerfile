@@ -13,7 +13,7 @@ COPY potados-web-ide/*.js potados-web-ide/index.html potados-web-ide/*.css ./
 COPY potados-web-ide/assets/ ./assets/
 COPY potados-web-ide/public/ ./public/
 COPY asm/examples/bubble_sort.asm asm/examples/collatz.asm /app/asm/examples/
-COPY llvm/examples/src/hardware/paint.c llvm/examples/src/hardware/hello_world.c /app/llvm/examples/src/hardware/
+COPY llvm/examples/src/hardware/paint.c llvm/examples/src/hardware/hello_world.c llvm/examples/src/hardware/cube.c llvm/examples/src/hardware/shaded_cube.c /app/llvm/examples/src/hardware/
 COPY llvm/examples/src/language/collatz.c llvm/examples/src/language/newton_sqrt.c /app/llvm/examples/src/language/
 COPY llvm/examples/src/sorting/bubble_sort.c llvm/examples/src/sorting/hybrid_sort.c /app/llvm/examples/src/sorting/
 COPY --from=emulator /app/emulator/target/wasm32-unknown-unknown/release/potados_web_emulator.wasm ./emulator/target/wasm32-unknown-unknown/release/potados_web_emulator.wasm

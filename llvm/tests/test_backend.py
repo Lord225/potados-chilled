@@ -276,6 +276,38 @@ def test_full_word_multiplication_by_three_uses_shift_and_add(compile_program, t
         assert cpu.halted and cpu.registers[2] == ((0xfff1 * 3) & 0xffff)
 
 
+def test_signed_constant_division_pairs_on_word_boundaries(compile_program, tmp_path):
+    samples = [-32768, -32767, -257, -256, -11, -10, -9, -1,
+               0, 1, 9, 10, 11, 255, 256, 257, 32766, 32767]
+    source = """
+        volatile int samples[] = { VALUES };
+        int main(void) {
+            volatile int *out = (volatile int *)0x20;
+            for (unsigned i = 0; i < sizeof(samples) / sizeof(int); ++i) {
+                int n = samples[i];
+                out[0] = n / 10;
+                out[1] = n % 10;
+                out[2] = n / -7;
+                out[3] = n % -7;
+            }
+            return 0;
+        }
+    """.replace("VALUES", ", ".join(map(str, samples)))
+    program = assemble_file(compile_program(source, tmp_path, opt="O3"))
+    assert not {"__divhi3", "__modhi3"} & program.symbols.keys()
+    expected = []
+    for n in samples:
+        for port, divisor in [(0x20, 10), (0x22, -7)]:
+            quotient = abs(n) // abs(divisor)
+            if (n < 0) != (divisor < 0):
+                quotient = -quotient
+            expected.extend([(port, quotient & 0xffff),
+                             (port + 1, (n - quotient * divisor) & 0xffff)])
+    with CPU(program) as cpu:
+        cpu.run(max_cycles=20000)
+        assert cpu.halted and cpu.io_writes == expected
+
+
 @pytest.mark.parametrize("opt", ["O2", "O3"])
 def test_constant_bubble_sort_eliminates_stack_accesses(
     compile_program: Callable[..., Path], tmp_path: Path, opt: str

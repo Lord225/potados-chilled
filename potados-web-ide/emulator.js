@@ -74,7 +74,11 @@ export function createEmulator(project) {
     </div>`;
   const find = (selector) => root.querySelector(selector);
   const clock = find('select');
-  for (const [label, hz] of [['ST (STALL)',0], ['1 Hz',1], ['2 Hz',2], ['3.3 Hz',3.3], ['100 Hz',100], ['1 kHz',1000], ['2 kHz',2000], ['Unlimited',Infinity]]) {
+  for (const [label, hz] of [
+    ['ST (STALL)', 0], ['1 Hz', 1], ['2 Hz', 2], ['3.3 Hz', 3.3], ['100 Hz', 100],
+    ['1 kHz', 1000], ['2 kHz', 2000], ['5 kHz', 5000], ['10 kHz', 10000],
+    ['100 kHz', 100000], ['Unlimited', Infinity],
+  ]) {
     clock.add(new Option(label, hz));
   }
   clock.value = '3.3';

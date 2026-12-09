@@ -29,14 +29,14 @@ PotadosTargetLowering::PotadosTargetLowering(const TargetMachine &TM,
   setMinimumJumpTableEntries(~0u);
   MaxStoresPerMemset = MaxStoresPerMemcpy = MaxStoresPerMemmove = 32;
   for (unsigned Op : {ISD::BR_CC, ISD::SETCC, ISD::GlobalAddress,
-                      ISD::ExternalSymbol, ISD::UMUL_LOHI})
+                      ISD::ExternalSymbol, ISD::UMUL_LOHI, ISD::MULHS})
     setOperationAction(Op, MVT::i16, Custom);
   setOperationAction(ISD::BRCOND, MVT::Other, Expand);
   setOperationAction(ISD::SELECT_CC, MVT::i16, Expand);
   setOperationAction(ISD::SELECT, MVT::i16, Legal);
   for (unsigned Op :
        {ISD::ROTL, ISD::ROTR, ISD::FSHL, ISD::FSHR, ISD::SHL_PARTS,
-        ISD::SRL_PARTS, ISD::SRA_PARTS, ISD::SMUL_LOHI, ISD::MULHU, ISD::MULHS,
+        ISD::SRL_PARTS, ISD::SRA_PARTS, ISD::SMUL_LOHI, ISD::MULHU,
         ISD::BSWAP, ISD::BITREVERSE, ISD::CTLZ, ISD::CTTZ, ISD::CTPOP,
         ISD::SIGN_EXTEND_INREG})
     setOperationAction(Op, MVT::i16, Expand);
@@ -94,6 +94,21 @@ SDValue PotadosTargetLowering::LowerOperation(SDValue Op,
         PotadosISD::SETCC, DL, MVT::i16, Op.getOperand(0), Op.getOperand(1),
         DAG.getConstant(cast<CondCodeSDNode>(Op.getOperand(2))->get(), DL,
                         MVT::i16));
+  case ISD::MULHS: {
+    // Signed high product from the byte multiplier's unsigned partial
+    // products. Constant divisors let DAGCombine simplify the sign terms.
+    SDValue A = Op.getOperand(0), B = Op.getOperand(1);
+    auto Products = DAG.getNode(ISD::UMUL_LOHI, DL,
+                                DAG.getVTList(MVT::i16, MVT::i16), A, B);
+    auto Correction = [&](SDValue X, SDValue Y) {
+      SDValue Sign = DAG.getNode(ISD::SRA, DL, MVT::i16, X,
+                                 DAG.getConstant(15, DL, MVT::i16));
+      return DAG.getNode(ISD::AND, DL, MVT::i16, Sign, Y);
+    };
+    SDValue Hi = DAG.getNode(ISD::SUB, DL, MVT::i16, Products.getValue(1),
+                             Correction(A, B));
+    return DAG.getNode(ISD::SUB, DL, MVT::i16, Hi, Correction(B, A));
+  }
   case ISD::UMUL_LOHI: {
     auto C = [&](unsigned V) { return DAG.getConstant(V, DL, MVT::i16); };
     auto N = [&](unsigned Opc, SDValue A, SDValue B) {

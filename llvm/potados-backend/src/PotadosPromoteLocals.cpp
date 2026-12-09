@@ -6,6 +6,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Plugins/PassPlugin.h"
+#include "llvm/Transforms/Scalar/DivRemPairs.h"
 #include "llvm/Transforms/Scalar/SCCP.h"
 #include "llvm/Transforms/Scalar/SimplifyCFG.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
@@ -118,6 +119,14 @@ struct PromoteLocals : PassInfoMixin<PromoteLocals> {
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };
+
+struct PairWordDivisions : PassInfoMixin<PairWordDivisions> {
+  PreservedAnalyses run(Function &F, FunctionAnalysisManager &AM) {
+    if (!F.getParent()->getModuleFlag("potados.word-addressed"))
+      return PreservedAnalyses::all();
+    return DivRemPairsPass().run(F, AM);
+  }
+};
 } // namespace
 
 extern "C" LLVM_EXTERNAL_VISIBILITY PassPluginLibraryInfo llvmGetPassPluginInfo() {
@@ -126,8 +135,14 @@ extern "C" LLVM_EXTERNAL_VISIBILITY PassPluginLibraryInfo llvmGetPassPluginInfo(
             registerPotadosFastMathPasses(PB);
             PB.registerPipelineStartEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel Level) {
-                  if (Level != OptimizationLevel::O0)
-                    MPM.addPass(createModuleToFunctionPassAdaptor(PromoteLocals()));
+                  if (Level == OptimizationLevel::O0)
+                    return;
+                  FunctionPassManager FPM;
+                  FPM.addPass(PromoteLocals());
+                  // Pair division and remainder while both still use the same
+                  // SSA operands, before range simplification changes signs.
+                  FPM.addPass(PairWordDivisions());
+                  MPM.addPass(createModuleToFunctionPassAdaptor(std::move(FPM)));
                 });
             PB.registerOptimizerLastEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel Level,

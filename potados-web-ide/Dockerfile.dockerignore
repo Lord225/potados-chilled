@@ -32,6 +32,8 @@ asm/build/
 !llvm/examples/src/hardware/
 !llvm/examples/src/hardware/paint.c
 !llvm/examples/src/hardware/hello_world.c
+!llvm/examples/src/hardware/cube.c
+!llvm/examples/src/hardware/shaded_cube.c
 !llvm/examples/src/language/
 !llvm/examples/src/language/collatz.c
 !llvm/examples/src/language/newton_sqrt.c
