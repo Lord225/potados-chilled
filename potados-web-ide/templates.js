@@ -9,6 +9,7 @@ import helloWorld from '../llvm/examples/src/hardware/hello_world.c?raw';
 import paint from '../llvm/examples/src/hardware/paint.c?raw';
 import cube from '../llvm/examples/src/hardware/cube.c?raw';
 import shadedCube from '../llvm/examples/src/hardware/shaded_cube.c?raw';
+import doomNano from '../llvm/examples/src/hardware/doom_nano.c?raw';
 
 export const defaultTemplate = 'collatzC';
 export const templates = {
@@ -37,6 +38,13 @@ export const templates = {
     entry: 'shaded_cube.c',
     source: shadedCube,
     optimization: 'Oz',
+  },
+  doomNano: {
+    label: 'Doom Nano',
+    entry: 'doom_nano.c',
+    source: doomNano,
+    optimization: 'Oz',
+    runtime: true,
   },
   bubbleC: {
     label: 'Bubble Sort (C)',

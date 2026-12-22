@@ -27,7 +27,11 @@ class _Page(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         if tag == "form":
-            self._form = {"action": attributes.get("action", ""), "hidden": {}, "files": []}
+            self._form = {
+                "action": attributes.get("action", ""),
+                "hidden": {},
+                "files": [],
+            }
             self.forms.append(self._form)
         elif tag == "input" and self._form is not None:
             name = attributes.get("name")
@@ -54,7 +58,14 @@ class _Page(HTMLParser):
             self._cell = None
 
     def form(self, endpoint: str, page_url: str) -> dict | None:
-        return next((form for form in self.forms if urljoin(page_url, form["action"]) == endpoint), None)
+        return next(
+            (
+                form
+                for form in self.forms
+                if urljoin(page_url, form["action"]) == endpoint
+            ),
+            None,
+        )
 
     def has_schematic(self, filename: str, nick: str) -> bool:
         path = Path(filename)
@@ -78,7 +89,9 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
     try:
         import requests
     except ImportError as error:
-        raise UploadError("Upload support requires: pip install 'potados-asm[schematic]'") from error
+        raise UploadError(
+            "Upload support requires: pip install 'potados-asm[schematic]'"
+        ) from error
     path = Path(path)
     # Redstonefun adds the account prefix to the submitted filename.
     filename = path.name.removeprefix(f"{nick}@")
@@ -89,17 +102,24 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
             home.raise_for_status()
             login_form = _Page(home.text).form(LOGIN_URL, f"{SITE_URL}/")
             if login_form is None:
-                raise UploadError("Could not find Redstonefun's login form; the site may have changed")
+                raise UploadError(
+                    "Could not find Redstonefun's login form; the site may have changed"
+                )
             stage = "logging in"
             login = session.post(
                 LOGIN_URL,
                 data={**login_form["hidden"], "nickname": nick, "password": password},
                 headers={"Origin": SITE_URL, "Referer": f"{SITE_URL}/"},
-                timeout=60, allow_redirects=False,
+                timeout=60,
+                allow_redirects=False,
             )
             login.raise_for_status()
-            if login.status_code not in (302, 303) or urljoin(LOGIN_URL, login.headers.get("Location", "")) not in (f"{SITE_URL}/", PROFILE_URL):
-                raise UploadError("Redstonefun login failed; check your nickname and password")
+            if login.status_code not in (302, 303) or urljoin(
+                LOGIN_URL, login.headers.get("Location", "")
+            ) not in (f"{SITE_URL}/", PROFILE_URL):
+                raise UploadError(
+                    "Redstonefun login failed; check your nickname and password"
+                )
 
             stage = "loading your profile"
             profile = session.get(PROFILE_URL, timeout=60, allow_redirects=False)
@@ -107,24 +127,39 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
             before = _Page(profile.text)
             upload_form = before.form(UPLOAD_URL, PROFILE_URL)
             if profile.status_code != 200 or upload_form is None:
-                raise UploadError("Redstonefun login failed or the profile upload form is unavailable")
+                raise UploadError(
+                    "Redstonefun login failed or the profile upload form is unavailable"
+                )
             if len(upload_form["files"]) != 1:
-                raise UploadError("Could not identify the schematic file field in Redstonefun's upload form")
+                raise UploadError(
+                    "Could not identify the schematic file field in Redstonefun's upload form"
+                )
             if before.has_schematic(filename, nick):
-                raise UploadError("A schematic with this name already exists in your Redstonefun profile")
+                raise UploadError(
+                    "A schematic with this name already exists in your Redstonefun profile"
+                )
 
             stage = "uploading the schematic"
             with path.open("rb") as schematic:
                 response = session.post(
                     UPLOAD_URL,
                     data=upload_form["hidden"],
-                    files={upload_form["files"][0]: (filename, schematic, "application/octet-stream")},
+                    files={
+                        upload_form["files"][0]: (
+                            filename,
+                            schematic,
+                            "application/octet-stream",
+                        )
+                    },
                     headers={"Origin": SITE_URL, "Referer": PROFILE_URL},
-                    timeout=60, allow_redirects=False,
+                    timeout=60,
+                    allow_redirects=False,
                 )
             response.raise_for_status()
             if response.status_code not in (302, 303):
-                raise UploadError("Redstonefun rejected the upload; check your profile for details")
+                raise UploadError(
+                    "Redstonefun rejected the upload; check your profile for details"
+                )
             destination = urljoin(UPLOAD_URL, response.headers.get("Location", ""))
             if destination not in (f"{SITE_URL}/", PROFILE_URL):
                 raise UploadError("Redstonefun returned an unexpected upload redirect")
@@ -133,23 +168,41 @@ def upload_schematic(path: str | Path, nick: str, password: str) -> str:
             stage = "confirming the uploaded schematic"
             landing = session.get(destination, timeout=60, allow_redirects=False)
             landing.raise_for_status()
-            after = landing if destination == PROFILE_URL else session.get(PROFILE_URL, timeout=60, allow_redirects=False)
+            after = (
+                landing
+                if destination == PROFILE_URL
+                else session.get(PROFILE_URL, timeout=60, allow_redirects=False)
+            )
             after.raise_for_status()
-            if after.status_code != 200 or not _Page(after.text).has_schematic(filename, nick):
-                raise UploadError("Could not confirm the schematic in your Redstonefun profile; check /profil before retrying")
+            if after.status_code != 200 or not _Page(after.text).has_schematic(
+                filename, nick
+            ):
+                raise UploadError(
+                    "Could not confirm the schematic in your Redstonefun profile; check /profil before retrying"
+                )
     except requests.RequestException as error:
         # Do not include the request body or credentials in error messages.
-        detail = f"HTTP {error.response.status_code}" if error.response is not None else type(error).__name__
-        raise UploadError(f"Could not upload schematic to Redstonefun (network or HTTP error while {stage}: {detail})") from error
-    return f"//load rf/{nick}@{filename}"
+        detail = (
+            f"HTTP {error.response.status_code}"
+            if error.response is not None
+            else type(error).__name__
+        )
+        raise UploadError(
+            f"Could not upload schematic to Redstonefun (network or HTTP error while {stage}: {detail})"
+        ) from error
+    return f"//load rf/{nick}@{filename}\n//schem load {nick}@{filename}"
 
 
 def copy_command(command: str) -> None:
     try:
         import pyperclip
     except ImportError as error:
-        raise UploadError("Clipboard support requires: pip install 'potados-asm[schematic]'") from error
+        raise UploadError(
+            "Clipboard support requires: pip install 'potados-asm[schematic]'"
+        ) from error
     try:
         pyperclip.copy(command)
     except pyperclip.PyperclipException as error:
-        raise UploadError("Could not copy the command; no clipboard is available") from error
+        raise UploadError(
+            "Could not copy the command; no clipboard is available"
+        ) from error

@@ -43,3 +43,24 @@ Try `just llvm-example newton_sqrt` to see Newton's method in binary16. With the
 On POTADOS, a C byte is one 16-bit RAM cell. Pointer arithmetic moves in cells, so adding 1 to an `int *` advances one RAM address.
 
 Optimized builds can embed reads from a `static const` table as instruction immediates when LLVM can determine the index. For small fixed-length loops like the Hello World bitmap traversal, this can save data RAM and startup ticks at the cost of a larger ROM. A table that still needs a runtime address is initialized in RAM.
+
+## Doom Nano
+
+In the web IDE, choose **Project → New project → Doom Nano**, open the emulator
+and select **Unlimited**. Tap left/right to turn, up to walk and down to fire.
+Release between taps. The upper left shows shield strength and the upper right
+shows remaining sentries. Down restarts after a check mark (win) or X (loss).
+
+To build and play through both endings in the IDE emulator from the repository root, run
+
+```sh
+npm --prefix potados-web-ide run build:wasm
+uv run python -m llvm.compiler.driver llvm/examples/src/hardware/doom_nano.c -Oz -o build/doom_nano.hex
+node potados-web-ide/tests/doom-nano.mjs build/doom_nano.hex
+```
+
+This turn-based C example uses an original map and artwork. It draws on
+[daveruiz’s doom-nano](https://github.com/daveruiz/doom-nano/tree/234640478b38f16558b34b543ef6ff14b72e3fb2)
+and [Lode Vandevenne’s raycasting tutorial](https://lodev.org/cgtutor/raycasting.html).
+The [POTADOS license](../LICENSE.txt) applies to the new implementation.
+The referenced Arduino revision has no project-wide license file.
