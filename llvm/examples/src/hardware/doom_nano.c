@@ -170,7 +170,7 @@ static unsigned weapon(int col, int flash) {
 static void present(int shield, int alive, int flash) {
     COMMAND = CLEAR;
     for (int col = 0; col < WIDTH; ++col) {
-        SCREEN_X = col;
+        SCREEN_X = 63 - col;
         TOP_MASK = status_bar(col, shield, alive);
         BOTTOM_MASK = weapon(col, flash);
         COMMAND = DRAW;
@@ -184,7 +184,7 @@ static void show_result(int won) {
     for (int col = 0; col < 12; ++col) {
         int y = won && col < 4 ? col + 5 : 11 - col;
         for (int subpixel = 0; subpixel < 2; ++subpixel) {
-            SCREEN_X = 20 + col * 2 + subpixel;
+            SCREEN_X = 63 - (20 + col * 2 + subpixel);
             SCREEN_Y = 4 + y * 2;
             COMMAND = DRAW;
             SCREEN_Y = 5 + y * 2;

@@ -378,11 +378,11 @@ def test_constant_bitmap_goes_directly_to_pixel_ports(compile_program, tmp_path)
     program = assemble_file(compile_program(source, tmp_path, opt="Oz"))
     assert "cat" not in program.symbols
     with CPU(program) as cpu:
-        cpu.run(max_cycles=200, breakpoints={program.symbols["main"]})
-        assert cpu.pc == program.symbols["main"]
-        assert cpu.ram[program.symbols["ascii_screen"]] == 0x20
         cpu.run(max_cycles=10000)
         writes = cpu.io_writes
+        assert [(a, v) for a, v in writes if 0x20 <= a < 0x40] == list(
+            enumerate(b"Hello World\0", 0x20)
+        )
         assert [(a, v) for a, v in writes if a == 0x0d] == [(0x0d, y) for y in range(32)]
         assert [v for a, v in writes if a == 0x0e] == [2] + [1, 4] * 32
 

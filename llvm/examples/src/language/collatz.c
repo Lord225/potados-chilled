@@ -1,64 +1,67 @@
+// Start at 57048 to reach 1 in 197 steps without overflowing a 16-bit word.
+// Each row shows one number in binary. Read down each column, then move right.
 #include <stdint.h>
+
 #define PORT(n) (*(volatile uint16_t *)(n))
+#define SCREEN_Y PORT(0x0D)
+#define COMMAND PORT(0x0E)
+#define X_MASK(group) PORT(0x14 - (group))
+#define ASCII(i) PORT(0x20 + (i))
 
-void int_to_string(int n, char out[7]) {
-    char *p = out;
+enum { DRAW = 1, CLEAR = 2, FLUSH = 4 };
+enum { ROWS = 32, COLUMNS = 4, PAGE_SIZE = ROWS * COLUMNS };
 
-    if (n < 0)
-        *p++ = '-';
-    else
-        n = -n;
-
-    char *first = p;
-    do {
-        *p++ = '0' - (n % 10);
-        n /= 10;
-    } while (n != 0);
-    *p = '\0';
-
-    for (--p; first < p; ++first, --p) {
-        char tmp = *first;
-        *first = *p;
-        *p = tmp;
-    }
-}
-
-// Plot 16 bits per term, most significant bit on the left. Fill each
-// column from top to bottom; start a fresh page after 128 terms.
 static void plot(uint16_t step, uint16_t value) {
-    if ((step & 127) == 0) PORT(0x0E) = 2;
+    unsigned position = step % PAGE_SIZE;
+    unsigned column = position / ROWS;
+    if (position == 0) COMMAND = CLEAR;
 
-    uint16_t mask = 0;
-    for (int bit = 0; bit < 16; ++bit) {
-        mask = (mask << 1) | (value & 1);
-        value >>= 1;
-    }
-    uint16_t bank = 0x11 + ((step >> 5) & 3);
-    PORT(0x0D) = step & 31;
-    PORT(bank) = mask;
-    PORT(0x0E) = 1;  // Draw the selected pixels.
-    PORT(bank) = 0;
-    PORT(0x0E) = 4;  // Show this term.
+    SCREEN_Y = position % ROWS;
+    X_MASK(column) = value;
+    COMMAND = DRAW;
+    X_MASK(column) = 0;  // Release this column before selecting the next one.
+    COMMAND = FLUSH;
 }
 
 static void show_steps(uint16_t steps) {
-    volatile uint16_t *ascii = (volatile uint16_t *)0x20;
-    char label[32] = "Steps:          ";
-    int_to_string(steps, label + 7);
-    for (int i = 0; i < 32; ++i) {
-        ascii[i] = label[i];
+    const char label[] = "Steps: ";
+    unsigned pos = 0;
+    while (label[pos]) {
+        ASCII(pos) = label[pos];
+        ++pos;
+    }
+
+    // Division yields the last digit first. Write the digits in reverse order.
+    char digits[5];
+    unsigned count = 0;
+    do {
+        digits[count++] = '0' + steps % 10;
+        steps /= 10;
+    } while (steps);
+    while (count) {
+        ASCII(pos) = digits[--count];
+        ++pos;
+    }
+    while (pos < 32) {
+        ASCII(pos) = ' ';
+        ++pos;
     }
 }
 
 int main(void) {
     uint16_t value = 57048;
-    for (uint16_t step = 0; step < 198; ++step) {
+    uint16_t step = 0;
+    for (;;) {
         plot(step, value);
-        if (value == 1) {
-            show_steps(step);
-            return step;
+        if (value == 1) break;
+        if (value & 1) {
+            if (value > 21844) return -1;  // 3 * value + 1 would overflow.
+            value = 3 * value + 1;
+        } else {
+            value /= 2;
         }
-        value = (value & 1) ? 3 * value + 1 : value >> 1;
+        ++step;
     }
-    return -1;
+    show_steps(step);
+    return step;
 }

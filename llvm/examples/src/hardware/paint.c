@@ -1,20 +1,31 @@
+// Focus the screen and hold an arrow key to draw. The cursor wraps at the edges.
 #include <stdint.h>
+
 #define PORT(n) (*(volatile uint16_t *)(n))
+#define PAD PORT(0x05)
+#define SCREEN_X PORT(0x0C)
+#define SCREEN_Y PORT(0x0D)
+#define COMMAND PORT(0x0E)
+
+enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8 };
+enum { DRAW = 1, FLUSH = 4 };
 
 int main(void) {
-    uint16_t x = 32, y = 16;
-
+    unsigned x = 32, y = 16;
     for (;;) {
-        PORT(0x0C) = x;
-        PORT(0x0D) = y;
-        PORT(0x0E) = 1;  // Draw the pixel without erasing the trail.
-        PORT(0x0E) = 4;  // Flush to the visible screen.
+        SCREEN_X = 63 - x;  // Screen columns count from the right.
+        SCREEN_Y = y;
+        COMMAND = DRAW;
+        COMMAND = FLUSH;
 
-        uint16_t pad;
-        do { pad = PORT(0x05); } while (!pad);
-        if (pad & 1) y = (y - 1) & 31;  // Up
-        if (pad & 2) y = (y + 1) & 31;  // Down
-        if (pad & 4) x = (x - 1) & 63;  // Left
-        if (pad & 8) x = (x + 1) & 63;  // Right
+        unsigned keys;
+        do {
+            keys = PAD;
+        } while (!keys);
+
+        if (keys & UP)    y = (y - 1) % 32;
+        if (keys & DOWN)  y = (y + 1) % 32;
+        if (keys & LEFT)  x = (x - 1) % 64;
+        if (keys & RIGHT) x = (x + 1) % 64;
     }
 }

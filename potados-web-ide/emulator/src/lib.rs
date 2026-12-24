@@ -20,9 +20,11 @@ impl Devices {
             0x0d => self.y_mask = 1 << (value & 31),
             0x0e => {
                 if value & 1 != 0 {
+                    // Hardware X=0 is on the right. Canvas bit 0 is on the left.
+                    let columns = self.x_mask.reverse_bits();
                     for (y, row) in self.draw.iter_mut().enumerate() {
                         if self.y_mask & (1 << y) != 0 {
-                            *row |= self.x_mask;
+                            *row |= columns;
                         }
                     }
                 }
@@ -354,6 +356,27 @@ mod tests {
     }
 
     #[test]
+    fn coordinates_match_mask_bits_across_all_banks() {
+        for x in 0..64 {
+            let y = x % 32;
+            let mut d = Devices::default();
+            d.write(0x11 + x / 16, 1 << (x % 16));
+            d.write(0x0f + y / 16, 1 << (y % 16));
+            d.write(0x0e, 1);
+            let mut expected = [0u64; 32];
+            expected[y as usize] = 1 << (63 - x);
+            assert_eq!(d.draw, expected);
+            d.write(0x0e, 2);
+            d.write(0x0c, 63 - x);
+            d.write(0x0d, 31 - y);
+            d.write(0x0e, 1);
+            expected.reverse();
+            expected[(31 - y) as usize] = 1 << x;
+            assert_eq!(d.draw, expected);
+        }
+    }
+
+    #[test]
     fn mapped_devices_and_ram_boundaries() {
         let mut cpu = Cpu::default();
         cpu.devices.keyboard = 65;
@@ -373,7 +396,7 @@ mod tests {
         assert_eq!(cpu.devices.visible, [0; 32]);
         cpu.store(0xe, 4);
         for y in 0..32 {
-            let row = if y == 16 || y == 31 { 1 << 63 | 3 } else { 0 };
+            let row = if y == 16 || y == 31 { 3 << 62 | 1 } else { 0 };
             assert_eq!(cpu.devices.visible[y], row);
         }
         cpu.store(0xe, 2);
@@ -382,7 +405,7 @@ mod tests {
         cpu.store(0xe, 1);
         assert_ne!(cpu.devices.visible, cpu.devices.draw);
         cpu.store(0xe, 4);
-        assert_eq!(cpu.devices.visible[23], 1 << 48);
+        assert_eq!(cpu.devices.visible[23], 1 << 15);
         assert_eq!(cpu.devices.visible[31], 0);
     }
 }

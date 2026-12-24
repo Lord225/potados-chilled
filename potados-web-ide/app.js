@@ -147,10 +147,10 @@ function openEmulator() {
 }
 
 function newProject(name, template) {
-  const { entry, source, runtime = false, optimization = defaultOptimization } = templates[template];
+  const { entry, source, mode = 'schematic', runtime = false, optimization = defaultOptimization } = templates[template];
   return {
     id: crypto.randomUUID(), name, files: { [entry]: source },
-    entry, optimization, mode: 'schematic', runtime, fastMath: false, revision: 0,
+    entry, optimization, mode, runtime, fastMath: false, revision: 0,
     open: [entry], active: entry, sideOpen: [], side: null, result: null,
   };
 }
@@ -944,9 +944,18 @@ async function initialize() {
   el('open-emulator').onclick = openEmulator;
   el('open-project').onclick = () => openProjectPicker();
   el('manage-projects').onclick = () => manageProjects();
-  el('template').replaceChildren(...Object.entries(templates).map(([id, { label }]) => new Option(label, id)));
   const projectName = el('project-name');
   const template = el('template');
+  const groups = new Map();
+  for (const [id, { group, label }] of Object.entries(templates)) {
+    if (!groups.has(group)) {
+      const section = document.createElement('optgroup');
+      section.label = group;
+      groups.set(group, section);
+    }
+    groups.get(group).append(new Option(label, id));
+  }
+  template.replaceChildren(...groups.values());
   let customName = false;
   projectName.oninput = () => { customName = Boolean(projectName.value.trim()); };
   function suggestName() {

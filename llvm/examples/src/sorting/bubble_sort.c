@@ -1,7 +1,8 @@
 #include <stdint.h>
 
 int main(void) {
-    int16_t values[] = {7, 3, 5, 1, 9, 2};
+    // Keep each swap visible in RAM when compiling with optimizations.
+    volatile int16_t values[] = {7, 3, 5, 1, 9, 2};
     const int count = sizeof(values) / sizeof(values[0]);
 
     // Each pass moves the largest unsorted value to the end of the range.

@@ -1,3 +1,4 @@
+// Rotate a shaded cube using the FPU. Build with -Oz and run at Unlimited.
 #include <stdint.h>
 
 #define WIDTH 32
@@ -5,28 +6,30 @@
 #define PORT(n) (*(volatile uint16_t *)(n))
 #define SCREEN_Y PORT(0x0D)
 #define SCREEN_COMMAND PORT(0x0E)
-#define X_MASK(i) PORT(0x11 + (i))
+#define X_MASK(i) PORT(0x14 - (i))  // Groups run left to right.
 
-// Use one word per sample in RAM. 
+enum { DRAW = 1, CLEAR = 2, FLUSH = 4 };
+
+// Use one word per sample in RAM.
 // The low three bits hold the brightness and the high bits hold depth, with larger values nearer the camera.
 static uint16_t (*const pixels)[WIDTH] = (uint16_t (*)[WIDTH])0x0A00;
 
-typedef struct { 
-    float x; 
+typedef struct {
+    float x;
     float y;
-    float z; 
+    float z;
 } Vertex;
 
-typedef struct { 
-    int x; 
-    int y; 
-    float depth; 
+typedef struct {
+    int x;
+    int y;
+    float depth;
 } ScreenVertex;
 
-typedef struct { 
-    unsigned int a; 
+typedef struct {
+    unsigned int a;
     unsigned int b;
-    unsigned int c; 
+    unsigned int c;
 } Triangle;
 
 static const Vertex vertices[8] = {
@@ -44,14 +47,14 @@ static const Triangle mesh[] = {
 
 // Quarter-wave sine table for the 32 rotation steps.
 static const float sine_quarter[9] = {
-    0.0f, 
-    0.19509f, 
-    0.38268f, 
-    0.55557f, 
+    0.0f,
+    0.19509f,
+    0.38268f,
+    0.55557f,
     0.70711f,
-    0.83147f, 
-    0.92388f, 
-    0.98079f, 
+    0.83147f,
+    0.92388f,
+    0.98079f,
     1.0f,
 };
 
@@ -130,17 +133,17 @@ static uint16_t brightness(float intensity) {
 }
 
 // At 50% brightness the two lit dots occupy opposite corners.
-static const uint16_t top_pair[5] = {0, 1, 1, 3, 3};
-static const uint16_t bottom_pair[5] = {0, 0, 2, 2, 3};
+static const uint16_t top_pair[5] = {0, 2, 2, 3, 3};
+static const uint16_t bottom_pair[5] = {0, 0, 1, 1, 3};
 
 static void present(void) {
-    SCREEN_COMMAND = 2;
+    SCREEN_COMMAND = CLEAR;
     for (int y = 0; y < HEIGHT; ++y) {
         uint16_t bottom[4];
         for (int group = 0; group < 4; ++group) {
             uint16_t top = 0;
             uint16_t lower = 0;
-            for (int i = 7; i >= 0; --i) {
+            for (int i = 0; i < 8; ++i) {
                 uint16_t shade = pixels[y][group * 8 + i] & 7u;
                 top = (top << 2) | top_pair[shade];
                 lower = (lower << 2) | bottom_pair[shade];
@@ -149,12 +152,12 @@ static void present(void) {
             bottom[group] = lower;
         }
         SCREEN_Y = 2 * y;
-        SCREEN_COMMAND = 1;
+        SCREEN_COMMAND = DRAW;
         for (int group = 0; group < 4; ++group) X_MASK(group) = bottom[group];
         SCREEN_Y = 2 * y + 1;
-        SCREEN_COMMAND = 1;
+        SCREEN_COMMAND = DRAW;
     }
-    SCREEN_COMMAND = 4;
+    SCREEN_COMMAND = FLUSH;
 }
 
 int main(void) {
@@ -163,13 +166,13 @@ int main(void) {
     unsigned phase = 2;
     for (;;) {
         for (int y = 0; y < HEIGHT; ++y) {
-            for (int x = 0; x < WIDTH; ++x) { 
+            for (int x = 0; x < WIDTH; ++x) {
                 pixels[y][x] = 0;
             }
         }
-        
+
         float sn = sine(phase), cs = sine(phase + 8);
-        
+
         for (unsigned i = 0; i < 8; ++i) {
             project(&vertices[i], &screen[i], cs, sn);
         }

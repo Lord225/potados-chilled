@@ -3,7 +3,7 @@
 .equ START, 57048
 .equ Y, 0x0D
 .equ COMMAND, 0x0E
-.equ X_MASK1, 0x11
+.equ X_MASK4, 0x14
 .equ ASCII, 0x20
 
     CLR R2           ; Number of steps
@@ -17,26 +17,15 @@ next_term:
     ST R4, [ZERO + COMMAND] ; Clear the draw buffer for the next page.
 
 plot:
-    MOV R5, R3
-    CLR R4
-    LLI R6, 16
-reverse_bits:
-    LSH R4, R4, 1
-    LLI R7, 1
-    AND R7, R5, R7
-    OR R4, R4, R7
-    RSH R5, R5, 1
-    DEC R6
-    JNE R6, ZERO, reverse_bits
-
     LLI R6, 31
     AND R6, R2, R6
     ST R6, [ZERO + Y]
     RSH R5, R2, 5
     LLI R6, 3
     AND R5, R5, R6
-    ADDI R5, X_MASK1
-    ST R4, [R5]
+    LLI R6, X_MASK4
+    SUB R5, R6, R5   ; Fill banks from left to right.
+    ST R3, [R5]      ; Bit 15 is the leftmost pixel in each bank.
     LLI R6, 1
     ST R6, [ZERO + COMMAND] ; Draw.
     ST ZERO, [R5]

@@ -332,6 +332,10 @@ The screen has a draw buffer for pending pixel changes and a display
 buffer for the visible image. A flush updates the display buffer from
 the draw buffer.
 
+The origin (0, 0) is the top-right pixel. X increases to the left and Y
+increases downwards. The bottom-left pixel is (63, 31). Coordinate writes
+and mask writes use the same numbering.
+
 #### X/Y buffers
 
 The 64-bit X buffer selects columns and the 32-bit Y buffer selects rows.
@@ -340,8 +344,10 @@ bit `y` of the Y buffer. A drawing command using the masks targets that
 pixel only when both bits are set.
 
 Each mask register holds 16 consecutive coordinates, starting at its
-least significant bit. For example, bit 0 of `X_MASK3` selects column 32,
-and bit 0 of `Y_MASK2` selects row 16.
+least significant bit. From right to left, the four X banks are `X_MASK1`
+through `X_MASK4`. Bit 0 selects the rightmost pixel in each bank.
+`Y_MASK1` covers the top half and `Y_MASK2` the bottom half. Bit 0 selects
+the top row of each half (Y = 0 and Y = 16 respectively).
 
 With the other mask words set to zero, write `0x000A` to `X_MASK1` and
 `0x0014` to `Y_MASK1` to select columns 1 and 3 and rows 2 and 4. The

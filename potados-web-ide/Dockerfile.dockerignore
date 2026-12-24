@@ -30,11 +30,7 @@ asm/build/
 !llvm/examples/
 !llvm/examples/src/
 !llvm/examples/src/hardware/
-!llvm/examples/src/hardware/paint.c
-!llvm/examples/src/hardware/hello_world.c
-!llvm/examples/src/hardware/cube.c
-!llvm/examples/src/hardware/shaded_cube.c
-!llvm/examples/src/hardware/doom_nano.c
+!llvm/examples/src/hardware/*.c
 !llvm/examples/src/language/
 !llvm/examples/src/language/collatz.c
 !llvm/examples/src/language/newton_sqrt.c
@@ -55,3 +51,7 @@ asm/build/
 !potados-web-ide/emulator/src/
 !potados-web-ide/emulator/src/**
 !potados-web-ide/emulator.css
+
+!testfiles/
+!testfiles/ascii_self_test.asm
+!testfiles/screen_self_test.asm

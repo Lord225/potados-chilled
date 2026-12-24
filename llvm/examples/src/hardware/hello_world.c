@@ -1,64 +1,67 @@
 #include <stdint.h>
 
-volatile int* ascii_screen = (int*)(0x0020);
 #define PORT(n) (*(volatile uint16_t *)(n))
 
-// Each pair selects columns 16..31 and 32..47 for one row of the cat.
+#define ASCII(i) PORT(0x20 + (i))
+#define SCREEN_Y PORT(0x0D)
+#define COMMAND PORT(0x0E)
+#define X_MASK(bank) PORT(0x11 + (bank))
+
+enum { DRAW = 1, CLEAR = 2, FLUSH = 4 };
+
+// Center a 32-pixel cat on the 64-pixel screen. Each pair holds the
+// right and left halves of one row, with the rightmost pixel in bit 0.
 static const uint16_t cat[32][2] = {
-    {0x0040, 0x0800},
-    {0x00A0, 0x1400},
-    {0x0090, 0x1200},
-    {0x0110, 0x2100},
-    {0x0110, 0x2080},
-    {0xE208, 0x2040},
-    {0x2408, 0x2043},
-    {0x2808, 0x2024},
-    {0x5008, 0x2028},
-    {0x7808, 0x2010},
-    {0x0808, 0x2000},
-    {0xF008, 0x2000},
-    {0x0008, 0x2000},
-    {0x0008, 0x2000},
-    {0x0008, 0x2000},
+    {0x0010, 0x0200},
+    {0x0028, 0x0500},
+    {0x0048, 0x0900},
+    {0x0084, 0x0880},
+    {0x0104, 0x0880},
+    {0x0204, 0x1047},
+    {0xC204, 0x1024},
+    {0x2404, 0x1014},
+    {0x1404, 0x100A},
+    {0x0804, 0x101E},
+    {0x0004, 0x1010},
+    {0x0004, 0x100F},
+    {0x0004, 0x1000},
+    {0x0004, 0x1000},
+    {0x0004, 0x1000},
     {0x3F88, 0x11FC},
     {0x1C90, 0x0938},
     {0x1CBC, 0x3D38},
     {0x1C04, 0x2038},
     {0x1C08, 0x1038},
-    {0xC010, 0x0801},
+    {0x8010, 0x0803},
     {0x0290, 0x0940},
-    {0x9148, 0x10A4},
-    {0x6008, 0x1003},
-    {0x00F8, 0x1F80},
-    {0x0380, 0x0060},
-    {0x1E00, 0x0010},
-    {0x0800, 0x0020},
-    {0x0800, 0x0040},
-    {0x0800, 0x0080},
-    {0x0800, 0x0080},
-    {0x0800, 0x0100},
+    {0x2508, 0x1289},
+    {0xC008, 0x1006},
+    {0x01F8, 0x1F00},
+    {0x0600, 0x01C0},
+    {0x0800, 0x0078},
+    {0x0400, 0x0010},
+    {0x0200, 0x0010},
+    {0x0100, 0x0010},
+    {0x0100, 0x0010},
+    {0x0080, 0x0010},
 };
 
 int main(void) {
     const char hello_world[] = "Hello World";
 
-    for(int i = 0; i < sizeof(hello_world); i++) {
-        ascii_screen[i] = hello_world[i];
+    for (unsigned i = 0; i < sizeof(hello_world); ++i) {
+        ASCII(i) = hello_world[i];
     }
 
-    PORT(0x0E) = 2;  // Clear the draw buffer.
-    PORT(0x11) = 0;
-    PORT(0x14) = 0;
-    for (uint16_t y = 0; y < 32; ++y) {
-        // Set Y
-        PORT(0x0D) = y;
-        // Set X mask
-        PORT(0x12) = cat[y][0];
-        PORT(0x13) = cat[y][1];
-        // Draw
-        PORT(0x0E) = 1;
-        // Flush
-        PORT(0x0E) = 4;
+    COMMAND = CLEAR;
+    X_MASK(0) = 0;
+    X_MASK(3) = 0;
+    for (unsigned y = 0; y < 32; ++y) {
+        SCREEN_Y = y;
+        X_MASK(1) = cat[y][0];
+        X_MASK(2) = cat[y][1];
+        COMMAND = DRAW;
+        COMMAND = FLUSH;
     }
     return 0;
 }
